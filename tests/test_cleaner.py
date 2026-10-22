@@ -1,3 +1,5 @@
+import pytest
+
 from data_preparation.cleaner import clean_body, clean_qp_artifacts
 
 
@@ -45,3 +47,10 @@ def test_clean_qp_artifacts_with_qp():
 def test_clean_body_empty_after_non_alpha():
 	result = clean_body("1234 5678 90!@#$%^&*()")
 	assert result == ""
+
+
+@pytest.mark.xfail(raises=AssertionError,
+	strict=True,
+	reason="clean-text lowercases bodies by default, which hurts entity recognition")
+def test_clean_body_keeps_original_case():
+	assert clean_body("Meeting with Ken Lay in Houston") == "Meeting with Ken Lay in Houston"

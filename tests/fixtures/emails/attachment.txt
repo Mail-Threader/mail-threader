@@ -1,0 +1,17 @@
+Message-ID: <400.1075840000003.JavaMail.evans@thyme>
+Date: Wed, 14 Mar 2001 16:45:00 -0800 (PST)
+From: gina.gray@enron.com
+To: henry.blue@enron.com
+Subject: Trading Report
+Mime-Version: 1.0
+Content-Type: text/plain; charset=us-ascii
+Content-Transfer-Encoding: 7bit
+X-From: Gina Gray
+X-To: Henry Blue
+X-cc: 
+X-bcc: 
+X-Folder: \Gina_Gray_Mar2001\Notes Folders\Sent
+X-Origin: Gray-G
+X-FileName: ggray.nsf
+
+Henry, The weekly trading report is attached.

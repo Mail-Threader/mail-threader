@@ -1,0 +1,17 @@
+Message-ID: <300.1075840000002.JavaMail.evans@thyme>
+Date: Fri, 2 Feb 2001 10:00:00 -0800 (PST)
+From: erin.green@enron.com
+To: frank.black@enron.com
+Subject: Q1 Budget
+Mime-Version: 1.0
+Content-Type: text/plain; charset=us-ascii
+Content-Transfer-Encoding: 7bit
+X-From: Erin Green
+X-To: Frank Black
+X-cc: 
+X-bcc: 
+X-Folder: \Erin_Green_Feb2001\Notes Folders\Sent
+X-Origin: Green-E
+X-FileName: egreen.nsf
+
+Frank, Please send the Q1 budget numbers to the Houston team by Monday.

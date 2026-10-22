@@ -1,0 +1,33 @@
+Message-ID: <100.1075840000000.JavaMail.evans@thyme>
+Date: Mon, 4 Dec 2000 09:00:00 -0800 (PST)
+From: alice.jones@enron.com
+To: bob.smith@enron.com
+Subject: Re: Gas Contract Review
+Mime-Version: 1.0
+Content-Type: text/plain; charset=us-ascii
+Content-Transfer-Encoding: 7bit
+X-From: Alice Jones
+X-To: Bob Smith
+X-cc: 
+X-bcc: 
+X-Folder: \Alice_Jones_Dec2000\Notes Folders\Sent
+X-Origin: Jones-A
+X-FileName: ajones.nsf
+
+Bob, Approved. Let's sign the contract on Friday.
+
+ -----Original Message-----
+From: Bob Smith
+Sent: Friday, December 01, 2000 3:00 PM
+To: Alice Jones
+Subject: RE: Gas Contract Review
+
+Alice, Legal signed off on the indemnity clause yesterday.
+
+ -----Original Message-----
+From: Alice Jones
+Sent: Thursday, November 30, 2000 10:00 AM
+To: Bob Smith
+Subject: Gas Contract Review
+
+Bob, can you check the indemnity clause with Legal before we sign?
