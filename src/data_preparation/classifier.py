@@ -1,11 +1,13 @@
 import re
 
+from .utils import as_text
+
 
 def classify_content_type(row: dict) -> str:
-	subject = (row.get("subject") or "").strip()
-	body = (row.get("body") or "").strip()
-	filename = (row.get("filename") or "").strip()
-	sender = (row.get("from") or "").strip()
+	subject = as_text(row.get("subject"))
+	body = as_text(row.get("body"))
+	filename = as_text(row.get("filename"))
+	sender = as_text(row.get("from"))
 
 	# Conversation: Re:/Fwd: in subject or known reply pattern
 	if re.search(r"^(Re|Fwd|FW|AW|WG):", subject, re.IGNORECASE):

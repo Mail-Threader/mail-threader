@@ -1,7 +1,4 @@
-import pandas as pd
-import pytest
-
-from data_preparation.pipeline import DataPreparation
+from data_preparation.pipeline import OUTPUT_COLUMNS, DataPreparation
 
 EXPECTED_COLUMNS = [
 	"message_id", "parent_message_id", "main_id", "filename", "type", "date", "from", "to", "cc",
@@ -10,12 +7,15 @@ EXPECTED_COLUMNS = [
 ]
 
 
-def parse_dates(df):
-	return pd.to_datetime(df["date"], format="%d/%m/%Y %H:%M:%S")
-
-
 def test_output_has_expected_columns(processed_fixture_df):
 	assert list(processed_fixture_df.columns) == EXPECTED_COLUMNS
+	assert OUTPUT_COLUMNS == EXPECTED_COLUMNS
+
+
+def test_dates_are_utc_datetimes(processed_fixture_df):
+	# pandas 2 stores nanoseconds and pandas 3 microseconds, so only check the zone.
+	assert str(processed_fixture_df["date"].dt.tz) == "UTC"
+	assert processed_fixture_df["date"].notna().all()
 
 
 def test_extracts_main_original_and_forwarded_messages(processed_fixture_df):
@@ -48,38 +48,41 @@ def test_limit_caps_the_number_of_files(fixture_emails_dir, tmp_path):
 	assert df["filename"].nunique() == 1
 
 
-# Known data-prep bugs, scheduled for Phase 1. strict=True makes the suite fail as soon as a
-# fix lands, so the marker has to be removed along with the bug.
-
-
-@pytest.mark.xfail(raises=ValueError,
-	strict=True,
-	reason="range() step is 0 for an empty input dir")
 def test_empty_input_dir_returns_empty_frame(tmp_path):
 	empty_dir = tmp_path / "empty"
 	empty_dir.mkdir()
 	dp = DataPreparation(input_dir=str(empty_dir), output_dir=str(tmp_path / "out"), workers=1)
-	assert dp.process_all_emails().empty
+	df = dp.process_all_emails()
+	assert df.empty
+	assert list(df.columns) == EXPECTED_COLUMNS
 
 
-@pytest.mark.xfail(raises=AssertionError,
-	strict=True,
-	reason="every quoted block in a file gets the same <id>_original message_id")
 def test_message_ids_are_unique(processed_fixture_df):
 	assert processed_fixture_df["message_id"].is_unique
 
 
-@pytest.mark.xfail(raises=AssertionError,
-	strict=True,
-	reason="dates are DD/MM/YYYY strings, so the sort is alphabetical")
 def test_output_is_sorted_chronologically(processed_fixture_df):
-	assert parse_dates(processed_fixture_df).is_monotonic_increasing
+	assert processed_fixture_df["date"].is_monotonic_increasing
 
 
-@pytest.mark.xfail(raises=AssertionError,
-	strict=True,
-	reason="quoted earlier messages are attached as children of the later reply")
 def test_earliest_message_is_the_thread_root(processed_fixture_df):
 	chain = processed_fixture_df[processed_fixture_df["filename"] == "reply_chain.txt"]
-	earliest = chain.loc[parse_dates(chain).idxmin()]
-	assert earliest["thread_depth"] == 0
+	assert chain.sort_values("date")["thread_depth"].tolist() == [0, 1, 2]
+
+
+def test_forwarded_message_is_credited_to_its_author(processed_fixture_df):
+	forwarded = processed_fixture_df[processed_fixture_df["type"] == "forwarded"].iloc[0]
+	assert forwarded["from"] == "Facilities Team"
+	assert forwarded["subject"] == "Houston Office Move"
+
+
+def test_bodies_keep_their_case(processed_fixture_df):
+	bodies = processed_fixture_df.set_index("filename")["body"]
+	assert "Q1 budget numbers to the Houston team" in bodies["standalone.txt"]
+
+
+def test_saved_json_has_iso_dates(processed_fixture_df, tmp_path):
+	dp = DataPreparation(output_dir=str(tmp_path), workers=1)
+	dp.save_to_json(processed_fixture_df)
+	saved = next(tmp_path.glob("processed_data_*.json")).read_text()
+	assert '"date":"2000-11-30T10:00:00.000Z"' in saved.replace(" ", "")

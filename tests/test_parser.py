@@ -1,4 +1,3 @@
-import pytest
 from data_preparation.parser import (
 	split_headers_body,
 	parse_addresses,
@@ -10,7 +9,7 @@ from data_preparation.parser import (
 	parse_original_block,
 	parse_forwarded_block,
 )
-from data_preparation.utils import normalize_dates
+from data_preparation.utils import parse_date
 
 
 class TestSplitHeadersBody:
@@ -88,11 +87,19 @@ class TestParseReferences:
 
 	def test_in_reply_to(self):
 		h = "In-Reply-To: <abc123>\nMessage-ID: <def456>"
-		assert parse_references(h) == "abc123"
+		assert parse_references(h) == "<abc123>"
 
 	def test_references(self):
 		h = "References: <ref1>"
-		assert parse_references(h) == "ref1"
+		assert parse_references(h) == "<ref1>"
+
+	def test_references_resolve_to_the_immediate_parent(self):
+		h = "References: <root@x> <middle@x>\n <parent@x>"
+		assert parse_references(h) == "<parent@x>"
+
+	def test_in_reply_to_wins_over_references(self):
+		h = "References: <root@x> <other@x>\nIn-Reply-To: <parent@x>"
+		assert parse_references(h) == "<parent@x>"
 
 	def test_none(self):
 		assert parse_references("Subject: hi") == ""
@@ -107,7 +114,7 @@ class TestParseHeadersMain:
 		assert "a@b.com" in result["from"]
 		assert "c@d.com" in result["to"]
 		assert result["subject"] == "test"
-		assert result["date"] == normalize_dates("4 Dec 2001 14:22:00")
+		assert result["date"] == parse_date("4 Dec 2001 14:22:00")
 
 	def test_x_headers(self):
 		h = "X-From: John /O=ENRON/\nX-To: Jane /O=ENRON/"
@@ -178,11 +185,52 @@ class TestParseOriginalBlock:
 
 class TestParseForwardedBlock:
 
-	def test_forwarded_by_line(self):
+	def test_author_comes_from_the_forwarded_message(self):
 		block = "---------------------- Forwarded by John Doe on 12/04/2001 02:22 PM ----------------------\nFrom: sender@e.com\nTo: recv@e.com\nSubject: test\n\nbody text"
 		result = parse_forwarded_block(block)
+		assert result["from"] == "sender@e.com"
+		assert result["to"] == "recv@e.com"
+		assert result["subject"] == "test"
+		assert result["body"] == "body text"
+
+	def test_falls_back_to_the_forwarder_and_forward_time(self):
+		block = "---------------------- Forwarded by John Doe/HOU/ECT on 12/04/2001 02:22 PM ----------------------\nSubject: test\n\nbody text"
+		result = parse_forwarded_block(block)
 		assert result["from"] == "John Doe"
-		assert "sender@e.com" in result["from"] or result["from"] == "John Doe"
+		assert result["date"] == "12/04/2001 02:22 PM"
+
+	def test_marker_wrapped_onto_two_lines(self):
+		block = ("---------------------- Forwarded by Phillip K Allen/HOU/ECT on 01/30/2001 \n"
+			"11:21 AM ---------------------------\n\nSubject: test\n\nbody text")
+		result = parse_forwarded_block(block)
+		assert result["from"] == "Phillip K Allen"
+		assert result["date"] == "01/30/2001 11:21 AM"
+		assert "AM" not in result["body"]
+
+	def test_notes_author_and_date_on_separate_lines(self):
+		block = ("----- Forwarded by Jeff Dasovich/NA/Enron on 12/13/2000 12:47 PM -----\n\n"
+			'\t"Katie Kaplan" <kaplan@iepa.com>\n\t12/13/2000 12:50 PM\n\t\t \n'
+			"\t\t To: Jeff Dasovich <jdasovic@enron.com>\n\t\t Subject: Meeting\n\n"
+			"See you there.")
+		result = parse_forwarded_block(block)
+		assert result["from"] == "kaplan@iepa.com"
+		assert result["date"] == "12/13/2000 12:50 PM"
+		assert result["subject"] == "Meeting"
+		assert result["body"].strip() == "See you there."
+
+	def test_notes_author_and_date_on_one_line(self):
+		block = (
+			"---------------------- Forwarded by Phillip K Allen/HOU/ECT on 10/16/2000 01:42 PM ---------------------------\n\n"
+			'"Buckner, Buck" <buck.buckner@honeywell.com> on 10/12/2000 01:12:21 PM\n'
+			"To: pallen@enron.com\nSubject: FW: terms\n\nbody")
+		result = parse_forwarded_block(block)
+		assert result["from"] == "buck.buckner@honeywell.com"
+		assert result["date"] == "10/12/2000 01:12:21 PM"
+
+	def test_block_without_header_fields_keeps_its_body(self):
+		block = "---------------------- Forwarded by John Doe on 12/04/2001 02:22 PM ----------------------\nJust the forwarded text."
+		result = parse_forwarded_block(block)
+		assert result["body"] == "Just the forwarded text."
 
 	def test_missing_forward_line(self):
 		block = "From: a@b.com\nTo: c@d.com\nSubject: hi\n\nbody"

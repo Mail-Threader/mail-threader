@@ -1,6 +1,5 @@
 import numpy as np
 import pandas as pd
-import pytest
 
 from data_preparation.dedup import fuzzy_dedup
 
@@ -38,9 +37,7 @@ def test_texts_under_200_chars_are_not_compared():
 	assert fuzzy_dedup(df)["duplicate_of"].isna().all()
 
 
-@pytest.mark.xfail(raises=AttributeError,
-	strict=True,
-	reason="NaN subjects (pandas 3, or data loaded from JSON) crash on .strip()")
 def test_handles_nan_subjects():
+	# pandas 3, and data loaded back from JSON, give NaN rather than None for missing text.
 	df = make_df([("a", np.nan, TRADING), ("b", np.nan, TRADING + " Thanks, Bob.")])
-	fuzzy_dedup(df)
+	assert fuzzy_dedup(df).set_index("message_id")["duplicate_of"]["a"] == "b"

@@ -1,5 +1,3 @@
-import pytest
-
 from data_preparation.cleaner import clean_body, clean_qp_artifacts
 
 
@@ -10,18 +8,18 @@ def test_clean_body_empty():
 
 def test_clean_body_plain_text():
 	result = clean_body("Hello world", is_html=False)
-	assert "hello world" in result
+	assert "Hello world" in result
 
 
 def test_clean_body_html_stripped():
 	result = clean_body("<html><body><p>Hello</p></body></html>", is_html=True)
-	assert "hello" in result
+	assert "Hello" in result
 	assert "<html>" not in result
 
 
 def test_clean_body_html_auto_detected():
 	result = clean_body("<div>Hello</div>")
-	assert "hello" in result
+	assert "Hello" in result
 
 
 def test_clean_body_strips_quoting():
@@ -49,8 +47,5 @@ def test_clean_body_empty_after_non_alpha():
 	assert result == ""
 
 
-@pytest.mark.xfail(raises=AssertionError,
-	strict=True,
-	reason="clean-text lowercases bodies by default, which hurts entity recognition")
 def test_clean_body_keeps_original_case():
 	assert clean_body("Meeting with Ken Lay in Houston") == "Meeting with Ken Lay in Houston"

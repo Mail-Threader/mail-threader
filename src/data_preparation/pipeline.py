@@ -14,6 +14,26 @@ from . import classifier
 from . import dedup
 from utils import load_processed_df
 
+COLUMNS = [
+	"message_id",
+	"parent_message_id",
+	"main_id",
+	"filename",
+	"type",
+	"date",
+	"from",
+	"to",
+	"cc",
+	"X-From",
+	"X-To",
+	"X-cc",
+	"subject",
+	"body",
+	"has_body",
+	"is_html",
+]
+OUTPUT_COLUMNS = COLUMNS + ["duplicate_of", "thread_id", "thread_depth", "content_type"]
+
 
 def _worker(files_batch):
 	results = []
@@ -46,6 +66,7 @@ class DataPreparation:
 		for root, _dirs, files in os.walk(self.input_dir):
 			for fname in files:
 				all_files.append(os.path.join(root, fname))
+		all_files.sort()
 
 		if limit:
 			all_files = all_files[:limit]
@@ -53,12 +74,15 @@ class DataPreparation:
 		total_files = len(all_files)
 		logger.info(f"Looking for files in: {os.path.join(self.input_dir)}")
 		logger.info(f"Found {total_files} files, processing with {self.workers} workers")
+		if not total_files:
+			logger.warning("No email files found; returning an empty DataFrame.")
+			return pd.DataFrame(columns=OUTPUT_COLUMNS)
 
-		n_workers = min(self.workers, total_files) if total_files else 1
-		chunk_size = math.ceil(total_files / n_workers) if n_workers else total_files
+		n_workers = min(self.workers, total_files)
+		chunk_size = math.ceil(total_files / n_workers)
 		chunks = [all_files[i:i + chunk_size] for i in range(0, total_files, chunk_size)]
 
-		all_results = []
+		chunk_results_by_index = {}
 		start_time = time.time()
 		main_count = 0
 		original_count = 0
@@ -66,11 +90,11 @@ class DataPreparation:
 		total_emails = 0
 
 		with ProcessPoolExecutor(max_workers=n_workers) as executor:
-			futures = {executor.submit(_worker, chunk): len(chunk) for chunk in chunks}
+			futures = {executor.submit(_worker, chunk): i for i, chunk in enumerate(chunks)}
 			with tqdm(total=total_files, desc="Processing emails") as pbar:
 				for future in as_completed(futures):
 					chunk_results = future.result()
-					all_results.extend(chunk_results)
+					chunk_results_by_index[futures[future]] = chunk_results
 					for email_item in chunk_results:
 						total_emails += 1
 						t = email_item.get("type")
@@ -86,7 +110,7 @@ class DataPreparation:
 						"Fwd": forwarded_count,
 						"Main": main_count
 					})
-					pbar.update(futures[future])
+					pbar.update(len(chunks[futures[future]]))
 
 		end_time = time.time()
 		elapsed = end_time - start_time
@@ -95,38 +119,23 @@ class DataPreparation:
 			f"  Original: {original_count}, Forwarded: {forwarded_count}, Main: {main_count}")
 		logger.info(f"Time elapsed: {elapsed:.2f} seconds")
 
-		data = {
-			"message_id": [],
-			"parent_message_id": [],
-			"main_id": [],
-			"filename": [],
-			"type": [],
-			"date": [],
-			"from": [],
-			"to": [],
-			"cc": [],
-			"X-From": [],
-			"X-To": [],
-			"X-cc": [],
-			"subject": [],
-			"body": [],
-			"has_body": [],
-			"is_html": [],
-		}
+		# Keep file order whatever order the workers finish in, so runs are reproducible.
+		all_results = [
+			email_item for i in range(len(chunks)) for email_item in chunk_results_by_index[i]
+		]
+		data = {key: [] for key in COLUMNS}
 		for email_item in all_results:
 			for key in data:
-				if key in email_item:
-					value = email_item.get(key)
-					data[key].append(value if value not in (None, "") else None)
-				else:
-					data[key].append(None)
+				value = email_item.get(key)
+				data[key].append(value if value not in (None, "") else None)
 
 		df = pd.DataFrame(data)
+		df["date"] = pd.to_datetime(df["date"], utc=True)
 		df = df.drop_duplicates(
 			subset=["date", "from", "X-From", "X-To", "to", "subject", "cc", "X-cc", "body"],
 			keep="first",
 		)
-		df = df.sort_values(by="date", ascending=True)
+		df = df.sort_values(by="date", kind="stable", na_position="last").reset_index(drop=True)
 		df = dedup.fuzzy_dedup(df, threshold=0.90)
 		df = threading.build_threads(df)
 		df = classifier.classify_all(df)
@@ -135,7 +144,7 @@ class DataPreparation:
 	def save_to_json(self, df):
 		timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
 		output_path = os.path.join(self.output_dir, f"processed_data_{timestamp}.json")
-		df.to_json(output_path, orient="records", indent=2, force_ascii=False)
+		df.to_json(output_path, orient="records", indent=2, force_ascii=False, date_format="iso")
 		logger.info(f"\nSaved {len(df)} rows to {output_path}")
 
 	def save_to_pickle(self, df: pd.DataFrame):

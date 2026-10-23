@@ -52,7 +52,9 @@ def clean_body(body, is_html=False, encoding=""):
 
 	body = re.sub(r"^>+\s?", "", body, flags=re.MULTILINE)
 
-	body = clean(body, fix_unicode=True, to_ascii=True, no_line_breaks=True, lang="en")
+	# Keep the original case: entity recognition needs it, and the topic and cluster steps
+	# lowercase for themselves.
+	body = clean(body, fix_unicode=True, to_ascii=True, lower=False, no_line_breaks=True, lang="en")
 	body = re.sub(r"([!?.,;:\-])\1{1,}", r"\1", body)
 	body = re.sub(r"[^\x00-\x7F]+", " ", body)
 	body = re.sub(r"\s+", " ", body).strip()

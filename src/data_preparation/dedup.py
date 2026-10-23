@@ -3,6 +3,8 @@ from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.neighbors import NearestNeighbors
 from loguru import logger
 
+from .utils import as_text
+
 
 def fuzzy_dedup(df: pd.DataFrame, threshold: float = 0.90) -> pd.DataFrame:
 	min_len = 200
@@ -10,9 +12,7 @@ def fuzzy_dedup(df: pd.DataFrame, threshold: float = 0.90) -> pd.DataFrame:
 	valid_indices = []
 	for idx in range(len(df)):
 		row = df.iloc[idx]
-		body = (row.get("body") or "").strip()
-		subject = (row.get("subject") or "").strip()
-		text = f"{subject} {body}".strip()
+		text = f"{as_text(row.get('subject'))} {as_text(row.get('body'))}".strip()
 		if len(text) >= min_len:
 			texts.append(text)
 			valid_indices.append(idx)
@@ -37,8 +37,7 @@ def fuzzy_dedup(df: pd.DataFrame, threshold: float = 0.90) -> pd.DataFrame:
 	body_lengths = {}
 	for idx in range(len(df)):
 		row = df.iloc[idx]
-		body = row.get("body") or ""
-		body_lengths[row["message_id"]] = len(body)
+		body_lengths[row["message_id"]] = len(as_text(row.get("body")))
 
 	order = sorted(range(len(texts)), key=lambda i: len(texts[i]), reverse=True)
 	mid_to_idx = {}
@@ -67,9 +66,7 @@ def fuzzy_dedup(df: pd.DataFrame, threshold: float = 0.90) -> pd.DataFrame:
 			else:
 				duplicate_of[original_mid] = peer_mid
 
-	df["duplicate_of"] = None
-	for dup_mid, kept_mid in duplicate_of.items():
-		df.loc[df["message_id"] == dup_mid, "duplicate_of"] = kept_mid
+	df["duplicate_of"] = df["message_id"].map(duplicate_of)
 
 	logger.info(f"Fuzzy dedup: {len(duplicate_of)} near-duplicates found "
 		f"({len(texts)} texts compared, threshold={threshold})")

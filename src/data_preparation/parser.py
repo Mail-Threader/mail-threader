@@ -6,6 +6,10 @@ import email.header
 from . import utils
 
 FIELD_NAMES = ("From", "To", "Cc", "Subject", "Date", "Sent")
+FIELD_LINE = re.compile(r"^[ \t]*(" + "|".join(FIELD_NAMES) + r"):", re.IGNORECASE)
+FORWARD_MARKER = re.compile(r"\s*-{2,}\s*Forwarded by\s+(.*?)\s*-{2,}", re.DOTALL | re.IGNORECASE)
+NOTES_DATE = re.compile(r"\d{1,2}/\d{1,2}/\d{2,4}\s+\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AP]M)?",
+	re.IGNORECASE)
 
 
 def split_headers_body(email_text):
@@ -61,10 +65,19 @@ def detect_encoding(header_text):
 
 
 def parse_references(header_text):
-	for pattern in [r"^In-Reply-To:\s*<([^>]+)>", r"^References:\s*<([^>]+)>"]:
-		m = re.search(pattern, header_text, re.MULTILINE)
-		if m:
-			return m.group(1).strip()
+	"""Return the Message-ID this message replies to: In-Reply-To, else the last References entry.
+
+	The ID keeps its angle brackets so it matches the message_id column.
+	"""
+	unfolded = re.sub(r"\n[ \t]+", " ", header_text)
+	m = re.search(r"^In-Reply-To:[ \t]*(<[^>]+>)", unfolded, re.MULTILINE | re.IGNORECASE)
+	if m:
+		return m.group(1)
+	m = re.search(r"^References:[ \t]*(.*)$", unfolded, re.MULTILINE | re.IGNORECASE)
+	if m:
+		ids = re.findall(r"<[^>]+>", m.group(1))
+		if ids:
+			return ids[-1]
 	return ""
 
 
@@ -72,7 +85,7 @@ def parse_headers_main(header_text):
 	fields = {
 		"message_id": "",
 		"filename": "",
-		"date": "",
+		"date": None,
 		"from": "",
 		"to": "",
 		"cc": "",
@@ -87,7 +100,7 @@ def parse_headers_main(header_text):
 		if line.startswith("Message-ID:"):
 			fields["message_id"] = line.split(":", 1)[1].strip()
 		elif line.startswith("Date:"):
-			fields["date"] = utils.normalize_dates(line.split(":", 1)[1].strip())
+			fields["date"] = utils.parse_date(line.split(":", 1)[1].strip())
 		elif line.startswith("From:"):
 			fields["from"] = parse_addresses(line.split(":", 1)[1].strip())
 		elif line.startswith("To:"):
@@ -195,46 +208,77 @@ def parse_original_block(original_block):
 	return org_data
 
 
+def _split_on_date(text):
+	"""Split "Jane Doe <jd@x.com> on 01/02/2001 10:00 AM" into the author and the date."""
+	m = NOTES_DATE.search(text)
+	if not m:
+		return text.strip(), ""
+	author = re.sub(r"\s+on\s*$", "", text[:m.start()]).strip()
+	return author, m.group(0)
+
+
+def _notes_author_lines(content):
+	"""The lines before the first header field, where Lotus Notes puts the original author.
+
+	It writes either "Jane Doe <jd@x.com> on 01/02/2001 10:00 AM" or the name with the date on
+	the next line. Anything longer than a few lines is message text, not an author.
+	"""
+	lines = []
+	for line in content.split("\n"):
+		if FIELD_LINE.match(line):
+			return lines
+		if line.strip():
+			lines.append(line.strip())
+		if len(lines) > 3:
+			break
+	return []
+
+
 def parse_forwarded_block(forward_block):
+	"""Parse a "Forwarded by" block into the forwarded message's author, recipients and body.
+
+	The author and date are the forwarded message's own where the block has them, and fall back
+	to the forwarder and the time of the forward.
+	"""
 	fwd_data = {"date": "", "from": "", "to": "", "cc": "", "subject": "", "body": ""}
 
-	forward_info = re.search(
-		r"-+ Forwarded by (.+?) on\s+([A-Za-z0-9 /:]+(?:AM|PM)?)",
-		forward_block,
-		re.IGNORECASE,
-	)
-	if forward_info:
-		fwd_data["date"] = forward_info.group(2).strip()
-		fwd_data["from"] = forward_info.group(1).strip()
+	forwarder = forward_date = ""
+	content = forward_block
+	marker = FORWARD_MARKER.match(forward_block)
+	if marker:
+		# The marker often wraps onto a second line, splitting the time from the date.
+		forwarder, forward_date = _split_on_date(re.sub(r"\s+", " ", marker.group(1)))
+		forwarder = re.sub(r"/.*$", "", forwarder)  # Lotus Notes path, e.g. /HOU/ECT
+		content = forward_block[marker.end():]
+	else:
+		content = re.sub(
+			r"^-{2,}.*?(?:Forwarded|Original).*(?:\n|$)",
+			"",
+			forward_block,
+			count=1,
+			flags=re.MULTILINE | re.IGNORECASE,
+		)
+	content = content.strip()
 
-	content = re.sub(
-		r"^-{2,}.*?(?:Forwarded|Original).*(?:\n|$)",
-		"",
-		forward_block,
-		count=1,
-		flags=re.MULTILINE | re.IGNORECASE,
-	).strip()
+	author_lines = _notes_author_lines(content)
+	author, author_date = _split_on_date(" ".join(author_lines))
+	if not author_date:
+		author_lines = []
+		author = ""
 
 	fields, body_text = extract_fields_line_by_line(content)
+	if not fields:
+		body_text = "\n".join(content.split("\n")[len(author_lines):]) if author_lines else content
 
-	if not fwd_data.get("from") and fields.get("From"):
-		fwd_data["from"] = parse_addresses(fields["From"])
-	elif not fwd_data.get("from") and fields.get("Sent"):
-		fwd_data["from"] = parse_addresses(fields["Sent"])
+	if not author and fields.get("From"):
+		author, author_date = _split_on_date(fields["From"])
 
-	if fields.get("To"):
-		fwd_data["to"] = parse_addresses(fields["To"])
-	if fields.get("Cc"):
-		fwd_data["cc"] = parse_addresses(fields["Cc"])
-
-	if fields.get("Subject"):
-		fwd_data["subject"] = decode_mime_header(fields["Subject"])
-
-	if fields.get("Date") and not fwd_data.get("date"):
-		fwd_data["date"] = fields["Date"]
-	if fields.get("Sent") and not fwd_data.get("date"):
-		fwd_data["date"] = fields["Sent"]
-
+	fwd_data["from"] = parse_addresses(author) or forwarder
+	fwd_data["date"] = (author_date or fields.get("Date", "").strip()
+		or fields.get("Sent", "").strip() or forward_date)
+	fwd_data["to"] = parse_addresses(fields.get("To", ""))
+	fwd_data["cc"] = parse_addresses(fields.get("Cc", ""))
+	fwd_data["subject"] = decode_mime_header(fields.get("Subject", ""))
 	fwd_data["body"] = body_text
 
 	encoding = ""

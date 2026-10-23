@@ -1,41 +1,42 @@
-import pytest
 from data_preparation.extractor import split_all_messages, extract_all_emails
+
+
+def kinds(blocks):
+	return [kind for kind, _text in blocks]
 
 
 class TestSplitAllMessages:
 
 	def test_no_markers(self):
-		main, forwards, originals = split_all_messages("From: a@b.com\n\nHello")
+		main, blocks = split_all_messages("From: a@b.com\n\nHello")
 		assert main == "From: a@b.com\n\nHello"
-		assert forwards == []
-		assert originals == []
+		assert blocks == []
 
 	def test_with_forwarded(self):
 		text = ("From: a@b.com\n\nmain body\n"
 			"---------------------- Forwarded by X on date ----------------------\n"
 			"From: c@d.com\n\nfwd body")
-		main, forwards, originals = split_all_messages(text)
+		main, blocks = split_all_messages(text)
 		assert "main body" in main
-		assert len(forwards) == 1
-		assert "fwd body" in forwards[0]
+		assert kinds(blocks) == ["forwarded"]
+		assert "fwd body" in blocks[0][1]
 
 	def test_with_original(self):
 		text = ("From: a@b.com\n\nmain body\n"
 			"-----Original Message-----\n"
 			"From: c@d.com\n\noriginal body")
-		main, forwards, originals = split_all_messages(text)
+		main, blocks = split_all_messages(text)
 		assert "main body" in main
-		assert len(originals) == 1
-		assert "original body" in originals[0]
+		assert kinds(blocks) == ["original"]
+		assert "original body" in blocks[0][1]
 
-	def test_mixed_forwarded_and_original(self):
+	def test_mixed_blocks_keep_file_order(self):
 		text = ("From: a@b.com\n\nmain\n"
 			"---------------------- Forwarded by X ----------------------\nfwd1\n"
 			"-----Original Message-----\norig\n"
 			"---------------------- Forwarded by Y ----------------------\nfwd2")
-		main, forwards, originals = split_all_messages(text)
-		assert len(forwards) == 2
-		assert len(originals) == 1
+		main, blocks = split_all_messages(text)
+		assert kinds(blocks) == ["forwarded", "original", "forwarded"]
 
 
 class TestExtractAllEmails:
@@ -57,7 +58,37 @@ class TestExtractAllEmails:
 		result = extract_all_emails(text)
 		originals = [e for e in result if e.get("type") == "original"]
 		assert len(originals) == 1
-		assert originals[0]["parent_message_id"] == result[0]["message_id"]
+		assert originals[0]["main_id"] == result[0]["message_id"]
+
+	def test_each_message_points_at_the_one_it_replied_to(self):
+		text = ("Message-ID: <m@x>\nFrom: a@b.com\nSubject: Re: Re: plan\n\nthird\n"
+			"-----Original Message-----\nFrom: b@b.com\nSubject: Re: plan\n\nsecond\n"
+			"-----Original Message-----\nFrom: a@b.com\nSubject: plan\n\nfirst")
+		main, newer, oldest = extract_all_emails(text)
+		assert newer["message_id"] == "<m@x>_original_1"
+		assert oldest["message_id"] == "<m@x>_original_2"
+		assert main["parent_message_id"] == newer["message_id"]
+		assert newer["parent_message_id"] == oldest["message_id"]
+		assert oldest["parent_message_id"] is None
+
+	def test_main_without_quotes_uses_its_reply_headers(self):
+		result = extract_all_emails("Message-ID: <m@x>\nIn-Reply-To: <p@x>\nFrom: a@b.com\n\nhi")
+		assert result[0]["parent_message_id"] == "<p@x>"
+
+	def test_missing_message_id_gets_a_stable_one(self):
+		text = "From: a@b.com\nSubject: test\n\nbody"
+		first, second = extract_all_emails(text)[0], extract_all_emails(text)[0]
+		assert first["message_id"].startswith("<")
+		assert first["message_id"] == second["message_id"]
+
+	def test_quoted_dates_are_utc_datetimes(self):
+		text = (
+			"Message-ID: <m@x>\nDate: Mon, 4 Dec 2000 09:00:00 -0800 (PST)\nFrom: a@b.com\n\nok\n"
+			"-----Original Message-----\nFrom: b@b.com\nSent: Friday, December 01, 2000 3:00 PM\n"
+			"Subject: plan\n\nfirst")
+		main, original = extract_all_emails(text)
+		assert main["date"].isoformat() == "2000-12-04T17:00:00+00:00"
+		assert original["date"].isoformat() == "2000-12-01T15:00:00+00:00"
 
 	def test_forwarded_email_appended(self):
 		text = ("From: a@b.com\nSubject: test\n\nmain\n"

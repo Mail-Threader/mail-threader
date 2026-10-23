@@ -1,23 +1,46 @@
-from data_preparation.utils import normalize_dates, strip_x500_dn
+from datetime import datetime, timezone
+
+from data_preparation.utils import as_text, parse_date, strip_x500_dn
 
 
-def test_normalize_dates_none():
-	assert normalize_dates(None) == ""
-	assert normalize_dates("") == ""
+def utc(*args):
+	return datetime(*args, tzinfo=timezone.utc)
 
 
-def test_normalize_dates_common_format():
-	result = normalize_dates("Mon, 4 Dec 2001 14:22:00 -0800 (PST)")
-	assert result == "04/12/2001 22:22:00"
+def test_parse_date_none():
+	assert parse_date(None) is None
+	assert parse_date("") is None
 
 
-def test_normalize_dates_no_timezone():
-	result = normalize_dates("4 Dec 2001 14:22:00")
-	assert result == "04/12/2001 14:22:00"
+def test_parse_date_rfc_2822_header_is_converted_to_utc():
+	assert parse_date("Mon, 4 Dec 2001 14:22:00 -0800 (PST)") == utc(2001, 12, 4, 22, 22)
 
 
-def test_normalize_dates_unparseable():
-	assert normalize_dates("garbage") == ""
+def test_parse_date_without_zone_is_read_as_utc():
+	assert parse_date("4 Dec 2001 14:22:00") == utc(2001, 12, 4, 14, 22)
+
+
+def test_parse_date_keeps_pm_in_quoted_sent_lines():
+	assert parse_date("Friday, December 01, 2000 3:00 PM") == utc(2000, 12, 1, 15, 0)
+	assert parse_date("Tuesday, 28 November 2000 2:54 PM") == utc(2000, 11, 28, 14, 54)
+
+
+def test_parse_date_reads_numeric_dates_month_first():
+	assert parse_date("01/09/2001 11:25 AM") == utc(2001, 1, 9, 11, 25)
+
+
+def test_parse_date_ignores_quoted_printable_codes():
+	assert parse_date("=09Friday, December 01, 2000 3:00 PM") == utc(2000, 12, 1, 15, 0)
+
+
+def test_parse_date_unparseable():
+	assert parse_date("garbage") is None
+
+
+def test_as_text():
+	assert as_text("  hi ") == "hi"
+	assert as_text(None) == ""
+	assert as_text(float("nan")) == ""
 
 
 def test_strip_x500_dn_typical():
