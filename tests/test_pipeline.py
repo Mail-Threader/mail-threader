@@ -81,6 +81,11 @@ def test_bodies_keep_their_case(processed_fixture_df):
 	assert "Q1 budget numbers to the Houston team" in bodies["standalone.txt"]
 
 
+def test_unrelated_emails_are_standalone(processed_fixture_df):
+	standalone = processed_fixture_df[processed_fixture_df["filename"] == "standalone.txt"]
+	assert standalone["thread_id"].isna().all()
+
+
 def test_saved_json_has_iso_dates(processed_fixture_df, tmp_path):
 	dp = DataPreparation(output_dir=str(tmp_path), workers=1)
 	dp.save_to_json(processed_fixture_df)
