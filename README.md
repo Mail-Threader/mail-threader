@@ -11,9 +11,9 @@ src/
     parser.py              Header parsing, MIME decode, address extraction
     cleaner.py             Body cleaning (QP, HTML, quoting)
     extractor.py           Message split (main/forwarded/original)
-    utils.py               Date normalization, X500 DN stripping
+    utils.py               Date parsing (to UTC), X500 DN stripping
     dedup.py               TF-IDF fuzzy duplicate detection
-    threading.py           BFS thread tree reconstruction
+    threading.py           Conversation threading (reply chains, then subject merge)
     classifier.py          Heuristic content-type tagging
   summarization_classification/
   visualization/
@@ -76,31 +76,38 @@ uv run pytest tests/ -v --tb=short
 
 ## Data Preparation Pipeline
 
-The data preparation module transforms 7,220 raw Enron `.txt` files into a structured 20-column DataFrame in ~33 seconds (22-core parallel).
+The data preparation module turns the 7,529 raw Enron `.txt` files in `data/` into a structured 20-column DataFrame in about 13 seconds (11 worker processes on an M3 Pro).
 
 ### Pipeline steps
 
 | Step | Module | Description |
 |---|---|---|
-| File discovery | `pipeline.py` | Walks `./data/`, collects 7,220 files |
-| Parallel extraction | `extractor.py` | Splits files into main/forwarded/original blocks, parses headers, cleans bodies |
-| Exact dedup | `pipeline.py` | `drop_duplicates` on [date, from, to, subject, body] → 12,111→6,604 |
-| Fuzzy dedup | `dedup.py` | TF-IDF + NearestNeighbors (0.90 threshold) → 733 more dups marked |
-| Threading | `threading.py` | BFS from parent_message_id → 4,295 threads, up to depth 1 |
+| File discovery | `pipeline.py` | Walks `./data/`, collects 7,529 files |
+| Parallel extraction | `extractor.py` | Splits files into main/forwarded/original blocks, parses headers, cleans bodies → 12,619 messages |
+| Exact dedup | `pipeline.py` | `drop_duplicates` on [date, from, to, subject, body] → 6,575 |
+| Fuzzy dedup | `dedup.py` | TF-IDF + NearestNeighbors (0.90 threshold) → 787 more dups marked in `duplicate_of` |
+| Threading | `threading.py` | Reply chains, then replies joined to earlier messages with the same subject and people → 1,338 conversations covering 4,473 emails; 2,102 standalone |
 | Classification | `classifier.py` | Heuristic → conversation / attachment_notice / newsletter / log |
 
 ### Output columns (20)
 
 `message_id`, `parent_message_id`, `main_id`, `filename`, `type`, `date`, `from`, `to`, `cc`, `X-From`, `X-To`, `X-cc`, `subject`, `body`, `has_body`, `is_html`, `duplicate_of`, `thread_id`, `thread_depth`, `content_type`
 
+- `message_id`: the `Message-ID` header for main messages. A quoted or forwarded block gets `<main id>_original_<n>` or `<main id>_forwarded_<n>`, with n counting down the file from 1.
+- `parent_message_id`: the message this one replied to or forwarded. A main message points at the first block it quotes, each block at the one below it, and the oldest block has none. A main message that quotes nothing uses its `In-Reply-To` or last `References` header.
+- `date`: a timezone-aware UTC datetime, and rows are sorted by it. Quoted `Sent:` times carry no zone and are read as UTC, which on this dataset puts the fewest quoted messages after the reply that quotes them.
+- `thread_id`: an integer per conversation, numbered from the earliest. It is empty for messages that are not part of a conversation.
+- `thread_depth`: how many replies or forwards sit between the message and the oldest message in its reply chain.
+- `body`: cleaned text with its original case kept.
+
 ### Key improvements (data-prep-v2)
 
 - **5-module refactor**: Monolithic `data_preparation.py` → `parser.py`, `cleaner.py`, `extractor.py`, `utils.py`, `pipeline.py`
-- **Thread reconstruction**: BFS thread trees via `parent_message_id`
+- **Thread reconstruction**: reply chains via `parent_message_id`, merged across files by subject, participants and date
 - **Content-type classifier**: Heuristic tagging (85% conversation, 12% attachment, 2% newsletter)
 - **Fuzzy dedup**: TF-IDF cosine similarity at 0.90 threshold
 - **Multiprocessing**: ~88s → ~33s (2.7x speedup)
-- **Validation suite**: 65 pytest tests covering all modules
+- **Validation suite**: pytest tests for every data-prep module, run on synthetic fixtures; a known bug that isn't fixed yet goes in as a strict `xfail` test
 
 ## CLI Usage
 
