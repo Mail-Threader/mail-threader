@@ -49,3 +49,20 @@ def test_clean_body_empty_after_non_alpha():
 
 def test_clean_body_keeps_original_case():
 	assert clean_body("Meeting with Ken Lay in Houston") == "Meeting with Ken Lay in Houston"
+
+
+def test_clean_body_keeps_line_breaks():
+	assert clean_body("Hi  Jane,\n\n\n\nSee you \n at 5.") == "Hi Jane,\n\nSee you\nat 5."
+
+
+def test_clean_body_keeps_text_between_star_lines():
+	assert clean_body("Intro\n*******\nThe agenda\n*******\nBye") == "Intro\n\nThe agenda\n\nBye"
+
+
+def test_clean_body_drops_legal_notices_between_star_lines():
+	notice = "This email is intended solely for the use of the individual"
+	assert clean_body(f"Hello\n*******\n{notice}\n*******") == "Hello"
+
+
+def test_clean_qp_artifacts_leaves_links_alone():
+	assert clean_qp_artifacts("http://x.com/?id=2001") == "http://x.com/?id=2001"

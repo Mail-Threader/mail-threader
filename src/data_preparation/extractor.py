@@ -1,9 +1,32 @@
 import hashlib
+import quopri
 import re
 
 from . import parser
 from . import cleaner
 from . import utils
+
+def decode_transfer_encoding(email_text):
+	"""Decode a quoted-printable body as a whole, so that quoted messages are decoded as well.
+
+	Some files are encoded without saying so, others say so but are not, so the text decides.
+	"""
+	headers, body = parser.split_headers_body(email_text)
+	declared = parser.detect_encoding(headers) == "quoted-printable"
+	soft_breaks = len(re.findall(r"=\n", body))
+	if not (soft_breaks > 1 or declared and (soft_breaks or "=3D" in body or "=20\n" in body)):
+		return email_text
+	decoded = quopri.decodestring(body.encode("utf-8"))
+	try:
+		body = decoded.decode("utf-8")
+	except UnicodeDecodeError:
+		body = decoded.decode("cp1252", errors="replace")
+	headers = re.sub(r"^(Content-Transfer-Encoding:).*$",
+		r"\1 8bit",
+		headers,
+		flags=re.MULTILINE | re.IGNORECASE)
+	return f"{headers}\n\n{body}"
+
 
 
 def split_all_messages(email_text):
@@ -47,9 +70,7 @@ def _parse_block(kind, text):
 	else:
 		parsed = parser.parse_original_block(re.sub(r"\.{2,}", ".", text))
 		sender = parsed.get("original_sender")
-	body = cleaner.clean_body(parsed.get("body", ""),
-		is_html=False,
-		encoding=parsed.get("encoding", ""))
+	body = cleaner.clean_body(parsed.get("body", ""))
 	return {
 		"type": kind,
 		"parent_message_id": None,
@@ -74,7 +95,7 @@ def extract_all_emails(email_text):
 	points at the one it replied to or forwarded through parent_message_id, so the oldest quoted
 	block is the root of the chain.
 	"""
-	main_text, blocks = split_all_messages(email_text)
+	main_text, blocks = split_all_messages(decode_transfer_encoding(email_text))
 
 	# --- Main email ---
 	header_part, body = parser.split_headers_body(main_text)
@@ -83,8 +104,7 @@ def extract_all_emails(email_text):
 		digest = hashlib.sha1(email_text.encode("utf-8", errors="replace")).hexdigest()[:20]
 		main_data["message_id"] = f"<{digest}@mail-threader.invalid>"
 	is_html = bool(re.search(r"Content-Type:\s*text/html", header_part, re.IGNORECASE))
-	encoding = parser.detect_encoding(header_part)
-	main_data["body"] = cleaner.clean_body(body, is_html=is_html, encoding=encoding)
+	main_data["body"] = cleaner.clean_body(body, is_html=is_html)
 	main_data["type"] = "main"
 	if parser.is_notes_mailbox(header_part):
 		main_data["date"] = utils.fix_notes_clock(main_data["date"])

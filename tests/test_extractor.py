@@ -98,6 +98,20 @@ class TestExtractAllEmails:
 		assert notes["date"].isoformat() == "2000-12-04T15:00:00+00:00"
 		assert outlook["date"].isoformat() == "2000-12-04T09:00:00+00:00"
 
+	def test_quoted_printable_is_decoded_in_quoted_messages(self):
+		text = ("Message-ID: <m@x>\nFrom: a@b.com\nContent-Transfer-Encoding: quoted-printable\n\n"
+			"See below=20\n-----Original Message-----\nFrom: =09Doe, Jane=20\nSubject: plan\n\n"
+			"The com=\npany=92s plan")
+		main, original = extract_all_emails(text)
+		assert main["body"] == "See below"
+		assert original["from"] == "Doe, Jane"
+		assert original["body"] == "The company's plan"
+
+	def test_text_that_only_claims_to_be_quoted_printable_is_kept(self):
+		text = ("Message-ID: <m@x>\nFrom: a@b.com\nContent-Transfer-Encoding: quoted-printable\n\n"
+			"See http://x.com/?id=2001 and a=b")
+		assert extract_all_emails(text)[0]["body"] == "See http://x.com/?id=2001 and a=b"
+
 	def test_forwarded_email_appended(self):
 		text = ("From: a@b.com\nSubject: test\n\nmain\n"
 			"---------------------- Forwarded by X ----------------------\n"

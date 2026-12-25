@@ -7,6 +7,12 @@ from bs4 import BeautifulSoup, MarkupResemblesLocatorWarning
 
 warnings.filterwarnings("ignore", category=MarkupResemblesLocatorWarning)
 
+# Notices such as "This email is intended solely for ...", which companies put between lines of
+# stars. Other text between such lines is part of the message.
+LEGAL_NOTICE = re.compile(r"intended (?:solely|only)|intended recipient|sole use of|property of",
+	re.IGNORECASE)
+MAX_NOTICE_LENGTH = 2000
+
 
 def decode_qp_body(body, encoding):
 	if encoding == "quoted-printable":
@@ -21,12 +27,23 @@ def decode_qp_body(body, encoding):
 def clean_qp_artifacts(body):
 	if not re.search(r"=", body):
 		return body
-	body = re.sub(r"=20", " ", body)
-	body = re.sub(r"=09", "\t", body)
+	# Not before a digit, which would break links such as "?id=2001"
+	body = re.sub(r"=20(?!\d)", " ", body)
+	body = re.sub(r"=09(?!\d)", "\t", body)
 	body = re.sub(r"=0D=0A", "\n", body)
 	body = re.sub(r"=0D", "\r", body)
 	body = re.sub(r"=0A", "\n", body)
 	return body
+
+
+def drop_starred_notices(body):
+	"""Remove lines of stars, and the text between two of them if it is a legal notice."""
+	parts = re.split(r"\*{5,}", body)
+	between = [
+		part for part in parts[1:-1]
+		if len(part) > MAX_NOTICE_LENGTH or not LEGAL_NOTICE.search(part)
+	]
+	return "\n".join(parts[:1] + between + parts[1:][-1:])
 
 
 def clean_body(body, is_html=False, encoding=""):
@@ -41,7 +58,7 @@ def clean_body(body, is_html=False, encoding=""):
 
 	body = html.unescape(body)
 	body = BeautifulSoup(body, "html.parser").get_text(separator=" ")
-	body = re.sub(r"\*{5,}.*?\*{5,}", "", body, flags=re.DOTALL)
+	body = drop_starred_notices(body)
 
 	body = re.sub(
 		r"^(to:|cc:|subject:|from:|copy:|re:|sent:|bcc:).*\n?",
@@ -54,10 +71,18 @@ def clean_body(body, is_html=False, encoding=""):
 
 	# Keep the original case: entity recognition needs it, and the topic and cluster steps
 	# lowercase for themselves.
-	body = clean(body, fix_unicode=True, to_ascii=True, lower=False, no_line_breaks=True, lang="en")
+	body = clean(body,
+		fix_unicode=True,
+		to_ascii=True,
+		lower=False,
+		keep_two_line_breaks=True,
+		lang="en")
 	body = re.sub(r"([!?.,;:\-])\1{1,}", r"\1", body)
 	body = re.sub(r"[^\x00-\x7F]+", " ", body)
-	body = re.sub(r"\s+", " ", body).strip()
+	# Keep line breaks, with at most one empty line in a row
+	body = re.sub(r"[^\S\n]+", " ", body)
+	body = re.sub(r" ?\n ?", "\n", body)
+	body = re.sub(r"\n{3,}", "\n\n", body).strip()
 
 	if not re.search(r"[a-zA-Z]", body):
 		body = ""

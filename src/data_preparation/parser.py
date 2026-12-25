@@ -7,6 +7,7 @@ from . import utils
 
 FIELD_NAMES = ("From", "To", "Cc", "Subject", "Date", "Sent")
 FIELD_LINE = re.compile(r"^[ \t]*(" + "|".join(FIELD_NAMES) + r"):", re.IGNORECASE)
+NOTES_NAME = re.compile(r"[\w.' -]{2,30}(?:/[\w&]+)+(?:@\w+)?[ \t]*(?:,|$)")
 FORWARD_MARKER = re.compile(r"\s*-{2,}\s*Forwarded by\s+(.*?)\s*-{2,}", re.DOTALL | re.IGNORECASE)
 NOTES_DATE = re.compile(r"\d{1,2}/\d{1,2}/\d{2,4}\s+\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AP]M)?",
 	re.IGNORECASE)
@@ -31,8 +32,12 @@ def split_headers_body(email_text):
 def parse_addresses(raw):
 	if not raw:
 		return ""
+	# "Doe, Jane [mailto:jane@x.com]", as Outlook writes it in quoted messages
+	mailto = re.findall(r"mailto:([^\s\[\]<>;,]+@[^\s\[\]<>;,]+)", raw, re.IGNORECASE)
+	if mailto and ";" not in raw:
+		return "; ".join(dict.fromkeys(mailto))
 	parsed = email.utils.getaddresses([raw])
-	addrs = [addr[1] for addr in parsed if addr[1] and "@" in addr[1]]
+	addrs = [addr[1].strip("'") for addr in parsed if addr[1] and "@" in addr[1]]
 	return "; ".join(addrs) if addrs else raw.strip()
 
 
@@ -50,7 +55,7 @@ def decode_mime_header(value):
 					result.append(part.decode("utf-8", errors="replace"))
 			else:
 				result.append(part)
-		return " ".join(result)
+		return re.sub(r"[\x00-\x1f]+", " ", " ".join(result)).strip()
 	except Exception:
 		return value
 
@@ -128,6 +133,23 @@ def parse_headers_main(header_text):
 	return fields
 
 
+def _continues_header(value, line, next_lines):
+	"""Whether an unindented line below a header field belongs to that field.
+
+	Lotus Notes wraps long recipient lists without indenting them, also in the middle of a name.
+	A line belongs to the list if the list so far ends in a comma, if it starts with the rest of
+	a name such as "Kean/NA/Enron@Enron", or if another field follows before the next empty line.
+	"""
+	if value.rstrip().endswith((",", ";")) or NOTES_NAME.match(line):
+		return True
+	for line in next_lines[:60]:
+		if not line.strip():
+			return False
+		if FIELD_LINE.match(line):
+			return True
+	return False
+
+
 def extract_fields_line_by_line(text):
 	lines = text.split("\n")
 	fields = {}
@@ -137,7 +159,7 @@ def extract_fields_line_by_line(text):
 	in_headers = True
 	found_any_field = False
 
-	for line in lines:
+	for number, line in enumerate(lines):
 		stripped = line.strip()
 		field_match = re.match(
 			r"^[ \t]*(" + "|".join(FIELD_NAMES) + r"):[ \t]*(.*)",
@@ -157,7 +179,8 @@ def extract_fields_line_by_line(text):
 			if stripped == "":
 				in_headers = False
 			elif current_field:
-				if line[0] in (" ", "\t"):
+				if line[0] in (" ", "\t") or _continues_header(" ".join(current_value), line,
+					lines[number + 1:]):
 					current_value.append(stripped)
 				else:
 					if current_field and current_value:

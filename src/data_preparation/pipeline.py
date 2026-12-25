@@ -65,7 +65,8 @@ class DataPreparation:
 		all_files = []
 		for root, _dirs, files in os.walk(self.input_dir):
 			for fname in files:
-				all_files.append(os.path.join(root, fname))
+				if not fname.startswith("."):  # .DS_Store and the like
+					all_files.append(os.path.join(root, fname))
 		all_files.sort()
 
 		if limit:
@@ -131,10 +132,12 @@ class DataPreparation:
 
 		df = pd.DataFrame(data)
 		df["date"] = pd.to_datetime(df["date"], utc=True)
-		df = df.drop_duplicates(
+		# Copies of an email can have different line breaks
+		compared = df.assign(body=df["body"].str.split().str.join(" "))
+		df = df[~compared.duplicated(
 			subset=["date", "from", "X-From", "X-To", "to", "subject", "cc", "X-cc", "body"],
 			keep="first",
-		)
+		)]
 		df = df.sort_values(by="date", kind="stable", na_position="last").reset_index(drop=True)
 		df = dedup.fuzzy_dedup(df, threshold=0.90)
 		df = threading.build_threads(df)

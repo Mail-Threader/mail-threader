@@ -55,6 +55,22 @@ class TestParseAddresses:
 		assert parse_addresses("user@domain.com") == "user@domain.com"
 
 
+class TestOutlookAndNotesFields:
+
+	def test_mailto_address_is_used(self):
+		assert parse_addresses("Doe, Jane [mailto:jane@x.com]") == "jane@x.com"
+
+	def test_quotes_around_an_address_are_dropped(self):
+		assert parse_addresses("'jane@x.com'") == "jane@x.com"
+		assert parse_addresses("nick.o'day@x.com") == "nick.o'day@x.com"
+
+	def test_wrapped_recipients_stay_out_of_the_body(self):
+		fields, body = extract_fields_line_by_line("To: Jeff Doe/NA/Enron@Enron, Mona L\n"
+			"Pike/NA/Enron@Enron, Steven J\nKean/NA/Enron@Enron\n\nHello all")
+		assert fields["To"].endswith("Kean/NA/Enron@Enron")
+		assert body.strip() == "Hello all"
+
+
 class TestDecodeMimeHeader:
 
 	def test_plain_text(self):
