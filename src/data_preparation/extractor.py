@@ -86,6 +86,8 @@ def extract_all_emails(email_text):
 	encoding = parser.detect_encoding(header_part)
 	main_data["body"] = cleaner.clean_body(body, is_html=is_html, encoding=encoding)
 	main_data["type"] = "main"
+	if parser.is_notes_mailbox(header_part):
+		main_data["date"] = utils.fix_notes_clock(main_data["date"])
 	main_data["parent_message_id"] = parser.parse_references(header_part)
 	main_data["is_html"] = is_html
 	main_data["has_body"] = bool(main_data.get("body"))

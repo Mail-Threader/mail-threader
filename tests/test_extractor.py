@@ -88,7 +88,15 @@ class TestExtractAllEmails:
 			"Subject: plan\n\nfirst")
 		main, original = extract_all_emails(text)
 		assert main["date"].isoformat() == "2000-12-04T17:00:00+00:00"
-		assert original["date"].isoformat() == "2000-12-01T15:00:00+00:00"
+		assert original["date"].isoformat() == "2000-12-01T21:00:00+00:00"
+
+	def test_notes_mailbox_dates_are_houston_time(self):
+		text = ("Message-ID: <m@x>\nDate: Mon, 4 Dec 2000 01:00:00 -0800 (PST)\nFrom: a@b.com\n"
+			"X-FileName: jdoe.{}\n\nhi")
+		notes = extract_all_emails(text.format("nsf"))[0]
+		outlook = extract_all_emails(text.format("pst"))[0]
+		assert notes["date"].isoformat() == "2000-12-04T15:00:00+00:00"
+		assert outlook["date"].isoformat() == "2000-12-04T09:00:00+00:00"
 
 	def test_forwarded_email_appended(self):
 		text = ("From: a@b.com\nSubject: test\n\nmain\n"

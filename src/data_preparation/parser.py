@@ -64,6 +64,10 @@ def detect_encoding(header_text):
 	return m.group(1).strip().lower() if m else ""
 
 
+def is_notes_mailbox(header_text):
+	return bool(re.search(r"^X-FileName:.*\.nsf\s*$", header_text, re.MULTILINE | re.IGNORECASE))
+
+
 def parse_references(header_text):
 	"""Return the Message-ID this message replies to: In-Reply-To, else the last References entry.
 

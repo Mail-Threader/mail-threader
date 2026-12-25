@@ -1,8 +1,11 @@
 import email.utils
 import re
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 import dateparser
+
+HOUSTON = ZoneInfo("America/Chicago")
 
 
 def as_text(value):
@@ -14,8 +17,8 @@ def parse_date(text):
 	"""Parse an email date into a timezone-aware UTC datetime, or None.
 
 	Dates without a zone (the "Sent:" lines of quoted replies and "Forwarded by ... on" markers)
-	are read as UTC. On the Enron corpus that puts 10 of about 2,100 quoted originals after the
-	reply that quotes them, against 245 for Houston time and 1,097 for the reply's own zone.
+	are Houston time. Of 243 quoted messages that are also in the corpus as an email of their own,
+	from Outlook mailboxes, 221 have the same time to the minute when read that way, and 1 as UTC.
 	"""
 	if not text:
 		return None
@@ -37,8 +40,18 @@ def parse_date(text):
 	if not isinstance(parsed, datetime):
 		return None
 	if parsed.tzinfo is None:
-		parsed = parsed.replace(tzinfo=timezone.utc)
+		parsed = parsed.replace(tzinfo=HOUSTON)
 	return parsed.astimezone(timezone.utc)
+
+
+def fix_notes_clock(date):
+	"""Correct the Date header of an email exported from a Lotus Notes mailbox (.nsf).
+
+	The export wrote the Houston time as if it were UTC, so "09:00 Houston" became "09:00 UTC".
+	Read as it stands, 45% of Enron's Notes emails were sent in working hours. Corrected, 90%
+	were, the same as for its Outlook emails.
+	"""
+	return date.replace(tzinfo=HOUSTON).astimezone(timezone.utc) if date else date
 
 
 def strip_x500_dn(value):

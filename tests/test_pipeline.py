@@ -90,4 +90,4 @@ def test_saved_json_has_iso_dates(processed_fixture_df, tmp_path):
 	dp = DataPreparation(output_dir=str(tmp_path), workers=1)
 	dp.save_to_json(processed_fixture_df)
 	saved = next(tmp_path.glob("processed_data_*.json")).read_text()
-	assert '"date":"2000-11-30T10:00:00.000Z"' in saved.replace(" ", "")
+	assert '"date":"2000-11-30T16:00:00.000Z"' in saved.replace(" ", "")
