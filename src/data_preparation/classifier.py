@@ -2,6 +2,9 @@ import re
 
 from .utils import as_text
 
+# An email that only hands over a file is short. A long one that mentions an attachment is not.
+MAX_NOTICE_LENGTH = 500
+
 
 def classify_content_type(row: dict) -> str:
 	subject = as_text(row.get("subject"))
@@ -35,7 +38,9 @@ def _is_attachment_notice(body: str, subject: str) -> bool:
 		return True
 	body_attach = bool(re.search(r"\b(attachment|attached)\b", body_lower))
 	subj_attach = bool(re.search(r"\b(attachment|attached)\b", subject_lower))
-	if (body_attach or subj_attach) and "archive" not in subject_lower:
+	if len(body) > MAX_NOTICE_LENGTH or "archive" in subject_lower:
+		return False
+	if body_attach or subj_attach:
 		return True
 	return False
 

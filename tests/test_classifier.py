@@ -29,3 +29,8 @@ def test_classify_content_type(subject, body, filename, sender, expected):
 def test_classify_all_adds_a_content_type_column():
 	df = pd.DataFrame([{"subject": "Re: hi", "body": "", "filename": "", "from": ""}])
 	assert classify_all(df)["content_type"].tolist() == ["conversation"]
+
+
+def test_long_email_that_mentions_an_attachment_is_a_conversation():
+	row = {"subject": "Budget", "body": "The file is attached. " + "We should discuss it. " * 30}
+	assert classify_content_type(row) == "conversation"
