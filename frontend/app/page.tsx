@@ -219,12 +219,6 @@ export default function LandingPage() {
 							About Us
 						</Link>
 						<Link
-							href="/contact"
-							className="text-sm hover:text-primary hover:underline"
-						>
-							Contact
-						</Link>
-						<Link
 							href="/#features"
 							className="text-sm hover:text-primary hover:underline"
 						>
