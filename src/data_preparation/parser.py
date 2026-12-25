@@ -241,6 +241,7 @@ def _split_on_date(text):
 	if not m:
 		return text.strip(), ""
 	author = re.sub(r"\s+on\s*$", "", text[:m.start()]).strip()
+	author = re.sub(r"(?<=\S)\s+Sent by:.*$", "", author)  # the assistant who sent it
 	return author, m.group(0)
 
 

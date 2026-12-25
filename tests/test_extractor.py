@@ -112,6 +112,41 @@ class TestExtractAllEmails:
 			"See http://x.com/?id=2001 and a=b")
 		assert extract_all_emails(text)[0]["body"] == "See http://x.com/?id=2001 and a=b"
 
+	def test_notes_reply_without_marker_is_split_off(self):
+		text = ("Message-ID: <m@x>\nFrom: a@b.com\nSubject: Re: Checkout\n\nDeal changed.\n\n\n"
+			"   Kate Smith @ ECT                03/22/2001 04:13 PM\n\n"
+			"To: Eve Jones/Corp/Enron@ENRON\ncc:  \n\nSubject: Checkout  \n\nI see 367 in this deal"
+				)
+		main, original = extract_all_emails(text)
+		assert main["body"] == "Deal changed."
+		assert original["type"] == "original"
+		assert original["message_id"] == "<m@x>_original_1"
+		assert original["from"] == "Kate Smith@ECT"
+		assert original["subject"] == "Checkout"
+		assert original["body"] == "I see 367 in this deal"
+		assert original["date"].isoformat() == "2001-03-22T22:13:00+00:00"
+
+	def test_author_is_credited_when_an_assistant_sent_it(self):
+		text = ("Message-ID: <m@x>\nFrom: a@b.com\n\nok\n\nKate Smith\nSent by: Bob Hill\n"
+			"03/22/2001 04:13 PM\nTo: a@b.com\ncc: \nSubject: Plan\n\nThe plan")
+		original = extract_all_emails(text)[1]
+		assert (original["from"], original["body"]) == ("Kate Smith", "The plan")
+
+	def test_from_and_sent_lines_without_marker_are_split_off(self):
+		text = ("Message-ID: <m@x>\nFrom: a@b.com\n\nFYI\n\n> From: Jane Doe\n"
+			"> Sent: Friday, May 19, 2000 10:33 AM\n> To: c@d.com\n> Subject: Plan\n>\n> The plan")
+		main, original = extract_all_emails(text)
+		assert main["body"] == "FYI"
+		assert (original["from"], original["body"]) == ("Jane Doe", "The plan")
+
+	def test_header_below_a_marker_is_not_split_twice(self):
+		text = ("Message-ID: <m@x>\nFrom: a@b.com\n\nFYI\n"
+			"---------------------- Forwarded by A B/HOU/ECT on 03/23/2001 08:00 AM ------------\n\n"
+			"Kate Smith on 03/22/2001 04:13 PM\nTo: a@b.com\ncc: \nSubject: Plan\n\nThe plan")
+		result = extract_all_emails(text)
+		assert [e["type"] for e in result] == ["main", "forwarded"]
+		assert result[1]["from"] == "Kate Smith"
+
 	def test_forwarded_email_appended(self):
 		text = ("From: a@b.com\nSubject: test\n\nmain\n"
 			"---------------------- Forwarded by X ----------------------\n"

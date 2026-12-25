@@ -6,6 +6,21 @@ from . import parser
 from . import cleaner
 from . import utils
 
+DATE_TIME = r"\d{1,2}/\d{1,2}/\d{2,4}[ \t]+\d{1,2}:\d{2}(?::\d{2})?[ \t]*[AP]M"
+# The header of a quoted message without an "Original Message" line above it. Lotus Notes writes
+# the author and date on one or two lines, "Jane Doe @ ECT   03/22/2001 04:13 PM", other programs
+# write "From:" and "Sent:" lines.
+NOTES_HEADER = re.compile(
+	r"^(?:[ \t]*Enron North America Corp\.[ \t]*\n\s*)?"
+	r"[ \t>]*(?:From:[ \t]*)?(?!To:|cc:|Sent by:)[\"'<(]?[A-Za-z][^\n]{2,90}?(?:\n[ \t>]*Sent by:[^\n]*)?(?:[ \t]+(?:on[ \t]+)?|[ \t]*\n[ \t>]*)"
+	+ DATE_TIME +
+	r"[ \t]*\n(?:[ \t>]*(?:Sent by:[^\n]*|Please respond to[^\n]*)?\n){0,4}[ \t>]*To:",
+	re.MULTILINE | re.IGNORECASE)
+FROM_SENT_HEADER = re.compile(
+	r"^[ \t>]*From:[^\n]+\n[ \t>]*(?:Sent|Date):[^\n]+\n(?:[^\n]*\n){0,3}?[ \t>]*(?:To|Subject):",
+	re.MULTILINE | re.IGNORECASE)
+
+
 def decode_transfer_encoding(email_text):
 	"""Decode a quoted-printable body as a whole, so that quoted messages are decoded as well.
 
@@ -28,22 +43,41 @@ def decode_transfer_encoding(email_text):
 	return f"{headers}\n\n{body}"
 
 
+def _unmarked_quotes(email_text, markers):
+	"""Start positions of quoted messages that have a header but no marker line above it."""
+	_headers, body = parser.split_headers_body(email_text)
+	body_start = len(email_text) - len(body)
+	ends = [end for _start, _kind, end in markers]
+	starts = []
+	for pattern in (NOTES_HEADER, FROM_SENT_HEADER):
+		for match in pattern.finditer(email_text, body_start):
+			# Right after a marker this is the header of the message that the marker announces
+			above = max((end for end in ends if end <= match.start()), default=None)
+			if above is not None and len(email_text[above:match.start()].strip()) < 60:
+				continue
+			if any(abs(match.start() - start) < 200 for start in starts):
+				continue
+			if any(start < match.end() and match.start() < end for start, _kind, end in markers):
+				continue
+			starts.append(match.start())
+	return starts
+
 
 def split_all_messages(email_text):
 	"""Split a file into the main message and the blocks it quotes.
 
 	Returns (main_text, blocks), where blocks is a list of (kind, text) in file order and kind is
-	"forwarded" or "original". Each block is the message that the text above it replied to or
+	"forwarded", "original" or "unmarked", which is an original without the marker line. Each block is the message that the text above it replied to or
 	forwarded, so the list runs from newest to oldest.
 	"""
 	forward_pattern = re.compile(r"-{2,}\s*Forwarded by\s+.*?-{2,}",
 		re.DOTALL | re.MULTILINE | re.IGNORECASE)
 	original_pattern = re.compile(r"-{2,}\s*Original Message\s*-{2,}", re.MULTILINE | re.IGNORECASE)
 
-	forward_matches = list(forward_pattern.finditer(email_text))
-	original_matches = list(original_pattern.finditer(email_text))
-	all_markers = sorted([(m.start(), "forwarded")
-		for m in forward_matches] + [(m.start(), "original") for m in original_matches])
+	markers = [(m.start(), "forwarded", m.end()) for m in forward_pattern.finditer(email_text)]
+	markers += [(m.start(), "original", m.end()) for m in original_pattern.finditer(email_text)]
+	unmarked = [(start, "unmarked") for start in _unmarked_quotes(email_text, markers)]
+	all_markers = sorted([(start, kind) for start, kind, _end in markers] + unmarked)
 
 	if not all_markers:
 		return email_text.strip(), []
@@ -64,7 +98,10 @@ def _clean_field(value):
 
 
 def _parse_block(kind, text):
-	if kind == "forwarded":
+	if kind == "unmarked":
+		text = re.sub(r"^[ \t]*Enron North America Corp\.\s*", "", text)
+		text = re.sub(r"^[ \t]*>+[ \t]?", "", text, flags=re.MULTILINE)
+	if kind != "original":
 		parsed = parser.parse_forwarded_block(text)
 		sender = parsed.get("from")
 	else:
@@ -72,7 +109,7 @@ def _parse_block(kind, text):
 		sender = parsed.get("original_sender")
 	body = cleaner.clean_body(parsed.get("body", ""))
 	return {
-		"type": kind,
+		"type": "forwarded" if kind == "forwarded" else "original",
 		"parent_message_id": None,
 		"date": utils.parse_date(parsed.get("date")),
 		"from": _clean_field(sender),
@@ -118,7 +155,7 @@ def extract_all_emails(email_text):
 	for kind, text in blocks:
 		block = _parse_block(kind, text)
 		if block["from"] or block["to"] or block["subject"]:
-			block["message_id"] = f"{main_id}_{kind}_{len(quoted) + 1}"
+			block["message_id"] = f"{main_id}_{block['type']}_{len(quoted) + 1}"
 			block["main_id"] = main_id
 			quoted.append(block)
 
