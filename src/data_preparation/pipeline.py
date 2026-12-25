@@ -11,6 +11,7 @@ from loguru import logger
 from . import extractor
 from . import threading
 from . import classifier
+from . import contacts
 from . import dedup
 from utils import load_processed_df
 
@@ -139,6 +140,7 @@ class DataPreparation:
 			keep="first",
 		)]
 		df = df.sort_values(by="date", kind="stable", na_position="last").reset_index(drop=True)
+		df = contacts.add_addresses(df)
 		df = dedup.fuzzy_dedup(df, threshold=0.90)
 		df = threading.build_threads(df)
 		df = classifier.classify_all(df)
