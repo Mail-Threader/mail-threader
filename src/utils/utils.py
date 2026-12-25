@@ -3,14 +3,12 @@ Utility functions for the Enron Email Analysis Pipeline.
 """
 
 import os
-from typing import Any, Callable, Dict, List, Optional, Union
+from typing import List, Optional
 
 import nltk
-import numpy as np
 import pandas as pd
 from loguru import logger
 from sqlalchemy import create_engine
-from supabase import Client, create_client
 
 
 def initialize_nltk(resources: Optional[List[str]] = None) -> None:
@@ -51,72 +49,6 @@ def initialize_nltk(resources: Optional[List[str]] = None) -> None:
 
 	except Exception as e:
 		save_error_log(f"Error initializing NLTK: {e}")
-
-
-def upload_to_supabase(
-	file_path: str,
-	bucket_name: str = "visualizations",
-	supabase_url: Optional[str] = None,
-	supabase_key: Optional[str] = None,
-	public_access: bool = True,
-) -> Union[str, None]:
-	"""
-    Upload a file to a Supabase storage bucket.
-
-    Args:
-        file_path: Path to the file to upload
-        bucket_name: Name of the Supabase bucket to upload to
-        supabase_url: Supabase URL (if None, will use environment variable SUPABASE_URL)
-        supabase_key: Supabase service role key (if None, will use environment variable SUPABASE_SERVICE_KEY)
-        public_access: Whether the file should be publicly accessible
-
-    Returns:
-        URL of the uploaded file if successful, None otherwise
-    """
-	try:
-		# Get Supabase credentials from environment variables if not provided
-		if supabase_url is None:
-			supabase_url = os.environ.get("SUPABASE_URL")
-			if not supabase_url:
-				logger.error(
-					"No Supabase URL provided and SUPABASE_URL environment variable is not set")
-				return None
-
-		if supabase_key is None:
-			supabase_key = os.environ.get("SUPABASE_SERVICE_KEY")
-			if not supabase_key:
-				logger.error(
-					"No Supabase key provided and SUPABASE_SERVICE_KEY environment variable is not set"
-				)
-				return None
-
-		# Initialize Supabase client
-		supabase_client: Client = create_client(supabase_url, supabase_key)
-
-		# Get the file name from the path
-		file_name = os.path.basename(file_path)
-
-		# Read the file
-		with open(file_path, "rb") as f:
-			file_content = f.read()
-
-		# Upload the file to the bucket
-		response = supabase_client.storage.from_(bucket_name).upload(path=file_name,
-			file=file_content,
-			file_options={"content-type": "auto"})
-
-		# Get the public URL if public access is enabled
-		if public_access:
-			file_url = supabase_client.storage.from_(bucket_name).get_public_url(file_name)
-			logger.info(f"Uploaded file to Supabase bucket '{bucket_name}': {file_url}")
-			return file_url
-		else:
-			logger.info(f"Uploaded file to Supabase bucket '{bucket_name}': {file_name}")
-			return file_name
-
-	except Exception as e:
-		logger.error(f"Error uploading file to Supabase: {e}")
-		return None
 
 
 def load_processed_df(
@@ -319,4 +251,20 @@ def sort_emails_by_date(df: pd.DataFrame):
 
 	df = df.sort_values(by="date", ascending=True).reset_index(drop=True)
 
+	return df
+
+
+def tidy_emails(df: pd.DataFrame) -> pd.DataFrame:
+	"""
+	Give every email a real date and its own ID, so they can be stored and linked.
+
+	Several messages quoted inside one email can share an ID. The second one gets "#2" added,
+	the third "#3" and so on. Running this again changes nothing.
+	"""
+	df = df.copy()
+	if not pd.api.types.is_datetime64_any_dtype(df["date"]):
+		df["date"] = pd.to_datetime(df["date"], format="%d/%m/%Y %H:%M:%S", errors="coerce")
+	repeat = df.groupby("message_id").cumcount()
+	df["message_id"] = df["message_id"].where(repeat == 0,
+		df["message_id"] + "#" + (repeat + 1).astype(str))
 	return df
