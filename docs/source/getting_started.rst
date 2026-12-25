@@ -9,8 +9,8 @@ Installation
 1. Clone the repository:
    .. code-block:: bash
 
-      git clone https://github.com/yourusername/enron-email-analysis.git
-      cd enron-email-analysis
+      git clone https://github.com/Mail-Threader/mail-threader.git
+      cd mail-threader
 
 2. Create and activate a virtual environment:
    .. code-block:: bash
@@ -27,7 +27,7 @@ Installation
    .. code-block:: bash
 
       cd frontend
-      npm install
+      pnpm install
 
 Running the Application
 ---------------------
@@ -41,10 +41,9 @@ Running the Application
    .. code-block:: bash
 
       cd frontend
-      npm run dev
+      pnpm dev
 
 The application will be available at:
-- Backend API: http://localhost:8000
 - Frontend: http://localhost:3000
 
 Command Line Arguments
@@ -53,9 +52,9 @@ Command Line Arguments
 The pipeline supports several command line arguments:
 
 - ``--skip``: Skip specific steps in the pipeline
-  Example: ``python src/main.py --skip data_preparation visualization``
+  Example: ``python src/main.py --skip data-prep vis``
 
 - ``--run``: Run only specific steps
-  Example: ``python src/main.py --run sentiment_analysis``
+  Example: ``python src/main.py --run analysis``
 
 For more information about available steps and options, see the :doc:`modules/index` documentation.

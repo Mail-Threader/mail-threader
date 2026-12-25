@@ -1,7 +1,9 @@
 onlyBuiltDependencies:
-  - '@firebase/util'
-  - bcrypt
   - esbuild
-  - protobufjs
   - sharp
   - unrs-resolver
+
+# Patched versions of packages that other packages pin or resolve to older, vulnerable ones.
+overrides:
+  'next>postcss': ^8.5.23
+  'recharts>lodash': ^4.18.0

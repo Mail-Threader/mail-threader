@@ -106,7 +106,6 @@ export default function AboutPage() {
 											width={600}
 											height={400}
 											className="w-full h-auto object-cover"
-											data-ai-hint="team collaboration"
 										/>
 									</div>
 									<div className="rounded-lg overflow-hidden shadow-md">
@@ -116,7 +115,6 @@ export default function AboutPage() {
 											width={600}
 											height={400}
 											className="w-full h-auto object-cover"
-											data-ai-hint="data network"
 										/>
 									</div>
 								</div>

@@ -1,16 +1,16 @@
-import { getSummarizedEmails } from '@/lib/queries';
+import { getAnalyzedEmails, getSummaryTexts } from '@/actions/data';
+import type { SearchParams } from '@/lib/email-filters';
 import SummarizationClient from './SummarizationClient';
 
-export default async function SummarizationPage() {
-	const { data, pageCount } = await getSummarizedEmails({
-		page: 1,
-		perPage: 10,
-		sort: [],
-		filters: [],
-		joinOperator: 'and',
-		filterFlag: 'advancedFilters',
-		subject: '',
-	});
+export default async function SummarizationPage({
+	searchParams,
+}: {
+	searchParams: Promise<SearchParams>;
+}) {
+	const [{ data, pageCount }, summaries] = await Promise.all([
+		getAnalyzedEmails(await searchParams),
+		getSummaryTexts(),
+	]);
 
-	return <SummarizationClient data={data} pageCount={pageCount} />;
+	return <SummarizationClient data={data} pageCount={pageCount} summaries={summaries} />;
 }
