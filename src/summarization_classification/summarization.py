@@ -1,11 +1,11 @@
 import os
-import re
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor as FutureExecutor
 from datetime import datetime
 from typing import Optional
 import numpy as np
 import pandas as pd
+import torch
 from gliner import GLiNER
 from loguru import logger
 from nltk.corpus import stopwords
@@ -20,14 +20,28 @@ from sklearn.metrics.pairwise import cosine_similarity
 from sklearn.preprocessing import StandardScaler
 from tqdm import tqdm
 from transformers.pipelines import pipeline
-from utils import custom_stop_words, load_processed_df, save_error_log, sort_emails_by_date
-from database import DatabaseManager
+from utils import (custom_stop_words, load_processed_df, number_conversations, save_error_log,
+	sort_emails_by_date)
+
+
+def split_text(text: str, size: int) -> list[str]:
+	"""Split text into parts of at most about `size` characters, without cutting words."""
+	parts, current = [], ""
+	for word in text.split():
+		if current and len(current) + len(word) >= size:
+			parts.append(current)
+			current = ""
+		current = f"{current} {word}" if current else word[:size]
+	return parts + [current] if current else parts
+
+
+def email_text(row: pd.Series) -> str:
+	return " ".join(row[field] for field in ("subject", "body") if isinstance(row[field], str))
 
 
 class Summarization:
 	"""
 	Author - Siddhant Dalvi
-	Matriculation Number - 319413
     Class responsible for summarizing and classifying email data.
     - Text preprocessing (tokenization, lemmatization)
     - Topic modeling
@@ -95,8 +109,11 @@ class Summarization:
 			self.sentiment_analyzer = pipeline(
 				"sentiment-analysis",
 				model="siebert/sentiment-roberta-large-english",
-				device="mps",
+				device=("cuda" if torch.cuda.is_available() else
+				"mps" if torch.backends.mps.is_available() else "cpu"),
 			)
+			if self.sentiment_analyzer.device.type != "cpu":
+				self.sentiment_analyzer.model.half()  # Half the memory, and the same labels
 			logger.success("Sentiment analysis pipeline initialized successfully.")
 		except Exception as e:
 			save_error_log(f"Error initializing sentiment analysis pipeline: {e}")
@@ -129,10 +146,7 @@ class Summarization:
 				if pd.isna(row.get("body")) and pd.isna(row.get("subject")):
 					continue
 
-				body = row.get("body", "")
-				subject = row.get("subject", "")
-
-				all_text = f"{subject} {body}"
+				all_text = email_text(row)
 
 				tokens = self.tokenize_text(all_text)
 
@@ -491,6 +505,8 @@ class Summarization:
 			}
 
 		except Exception as e:
+			save_error_log(f"Error in topic_extraction: {e}")
+			logger.error(f"Error in topic_extraction: {e}")
 			return {
 				"topics": {},
 				"topic_evolution": {},
@@ -593,13 +609,6 @@ class Summarization:
 					n_init=10)  # Increased n_init for stability
 				cluster_labels = model.fit_predict(tfidf_matrix)
 
-				# Create a new column for clusters, initialized with -1 (unclustered)
-				df["cluster"] = -1
-				# Reset index to ensure we have a clean numeric index
-				df = df.reset_index(drop=True)
-				# Assign cluster labels only to valid indices
-				df.loc[valid_indices, "cluster"] = cluster_labels
-
 				logger.info("KMeans clustering complete.")
 			else:  # DBSCAN
 				logger.info("Performing DBSCAN clustering...")
@@ -609,22 +618,21 @@ class Summarization:
 				model = DBSCAN(eps=0.5, min_samples=5)
 				cluster_labels = model.fit_predict(scaled_tfidf)
 
-				# Create a new column for clusters, initialized with -1 (unclustered)
-				df["cluster"] = -1
-				# Assign cluster labels only to valid indices
-				df.loc[valid_indices, "cluster"] = cluster_labels
-
 				logger.info("DBSCAN clustering complete.")
+
+			# Emails without enough text stay in cluster -1
+			df["cluster"] = -1
+			df.loc[valid_indices, "cluster"] = cluster_labels
 
 			# Analyze clusters
 			cluster_analysis = {}
+			words = pd.Series(all_texts, index=valid_indices)
 			for cluster_id in tqdm(sorted(df["cluster"].unique()), desc="Analyzing clusters"):
 				cluster_emails = df[df["cluster"] == cluster_id]
 
 				if len(cluster_emails) > 0:
-					all_text = " ".join(cluster_emails["body"].fillna(""))
-					tokens = self.tokenize_text(all_text)
-					most_common = Counter(tokens).most_common(10)
+					cluster_words = words[words.index.isin(cluster_emails.index)]
+					most_common = Counter(" ".join(cluster_words).split()).most_common(10)
 
 					# Filter out empty subjects and ensure we have valid subjects
 					all_subjects = cluster_emails["subject"].fillna("").astype(str)
@@ -653,6 +661,7 @@ class Summarization:
 			# Save clustering results
 			result = {
 				"vectorizer": vectorizer,
+				"cluster_labels": df["cluster"],
 				"cluster_analysis": cluster_analysis,
 			}
 
@@ -688,72 +697,24 @@ class Summarization:
 
 		logger.info("Extracting named entities from emails...")
 
-		if not "entities" in df.columns:
-			df["entities"] = pd.Series(dtype=object)
+		df["entities"] = pd.Series(index=df.index, dtype=object)
 
-		max_length = 384
-
-		for idx, row in tqdm(
-			df.iterrows(),
-			total=len(df),
-			desc="Extracting named entities",
-		):
+		for idx, row in tqdm(df.iterrows(), total=len(df), desc="Extracting named entities"):
 			try:
-				body = row.get("body", "")
-				subject = row.get("subject", "")
+				found: dict[str, set[str]] = {label: set() for label in labels}
+				for part in split_text(email_text(row), 1000):
+					for entity in self.ner.predict_entities(part, labels, threshold=0.5):
+						if entity["text"].lower() not in self.stop_words:
+							found[entity["label"]].add(entity["text"])
 
-				if pd.isna(body) and pd.isna(subject):
-					continue
-
-				all_text = f"{subject} {body}"
-
-				_entities = {
-					"person": set(),
-					"organization": set(),
-					"date": set(),
-					"location": set(),
-				}
-
-				for i in range(0, len(all_text), max_length):
-					chunk = all_text[i:i + max_length]
-					if len(chunk) < 3:
-						continue
-
-					entities = self.ner.predict_entities(
-						text=chunk,
-						labels=labels,
-						threshold=0.5,  # Adjust threshold as needed
-					)
-
-					if not entities:
-						continue
-
-					entities = [
-						entity for entity in entities
-						if entity["text"] not in self.stop_words and entity["score"] >= 0.5
-					]
-
-					if not entities:
-						continue
-
-					for entity in entities:
-						if entity["label"] in _entities:
-							_entities[entity["label"]].add(entity["text"])
-
-				if not any(_entities.values()):
-					continue
-
-				list_entities = {}
-
-				for label in _entities:
-					list_entities[label] = list(_entities[label])
-
-				df.at[idx, "entities"] = list_entities
-
+				if any(found.values()):
+					df.at[idx, "entities"] = {
+						label: sorted(names)
+						for label, names in found.items()
+					}
 			except Exception as e:
 				save_error_log(f"Error processing row {idx}: {e}")
 				logger.error(f"Error processing row {idx}: {e}")
-				continue
 
 		return df
 
@@ -776,117 +737,41 @@ class Summarization:
 
 		logger.info("Analyzing sentiment of emails...")
 
-		if not "sentiment" in df.columns:
-			df["sentiment"] = pd.Series(dtype=object)
+		# Long emails are judged by their first parts, about 6,000 characters.
+		parts = {
+			idx: split_text(email_text(row), 1500)[:4]
+			for idx, row in df.iterrows() if len(email_text(row)) >= 5
+		}
+		texts = [part for email_parts in parts.values() for part in email_parts]
+		# A Mac's graphics chip keeps memory for every length it sees, over 20 GB for all emails.
+		# So lengths are rounded up to 64 tokens, similar ones go together, and memory is freed.
+		order = sorted(range(len(texts)), key=lambda i: len(texts[i]))
+		scores = [{}] * len(texts)
+		for start in tqdm(range(0, len(order), 80), desc="Analyzing sentiment"):
+			block = order[start:start + 80]
+			results = self.sentiment_analyzer([texts[i] for i in block],
+				batch_size=16,
+				truncation=True,
+				padding=True,
+				pad_to_multiple_of=64)
+			for i, result in zip(block, results):
+				scores[i] = result
+			if torch.backends.mps.is_available():
+				torch.mps.empty_cache()
+		scores = iter(scores)
+		sentiments = {}
+		for idx, email_parts in parts.items():
+			results = [next(scores) for _ in email_parts]
+			# The model only knows positive and negative, so parts that disagree mean neutral.
+			balance = float(
+				np.mean([
+				result["score"] if result["label"] == "POSITIVE" else -result["score"]
+				for result in results
+				]))
+			label = ("POSITIVE" if balance > 0.5 else "NEGATIVE" if balance < -0.5 else "NEUTRAL")
+			sentiments[idx] = {"label": label, "score": abs(balance)}
+		df["sentiment"] = pd.Series(sentiments, dtype=object).reindex(df.index)
 
-		max_length = 514
-
-		for idx, row in tqdm(
-			df.iterrows(),
-			total=len(df),
-			desc="Analyzing sentiment",
-		):
-			try:
-				body = row.get("body", "")
-				subject = row.get("subject", "")
-
-				if pd.isna(body) and pd.isna(subject):
-					continue
-
-				all_text = f"{subject} {body}"
-
-				if len(all_text) < 5:
-					continue
-
-				sentiments: list[list[dict[str, str | float]]] = []
-
-				for i in range(0, len(all_text), max_length):
-					chunk = all_text[i:i + max_length]
-					if len(chunk) < 3:
-						continue
-
-					result = self.sentiment_analyzer(chunk)
-
-					if not result:
-						continue
-
-					if isinstance(result, list) and len(result) > 0:
-						sentiments.append(result)
-
-				sentiment = {"label": "UNKNOWN", "score": 0.0}
-
-				for sentiment in sentiments:
-					if isinstance(sentiment, list) and len(sentiment) > 0:
-						# loop through each sentiment in the list
-						max_score = 0.0
-						max_label = ""
-						for s in sentiment:
-							if isinstance(s, dict) and "label" in s and "score" in s:
-								label = s["label"]
-								score = s["score"]
-								if isinstance(score, float) and score > max_score:
-									max_score = score
-									max_label = label
-
-						if max_label and max_score > 0.0:
-							sentiment = {
-								"label": max_label,
-								"score": max_score,
-							}
-							break
-
-				df.at[idx, "sentiment"] = sentiment
-
-			except Exception as e:
-				save_error_log(f"Error processing row {idx}: {e}")
-				logger.error(f"Error processing row {idx}: {e}")
-				continue
-
-		return df
-
-	# link relative emails to their threads
-	def link_emails_to_threads(self, df: pd.DataFrame):
-		"""
-        Link emails to their threads based on subject lines.
-
-        Args:
-            df (pd.DataFrame): DataFrame containing email data.
-
-        Returns:
-            pd.DataFrame: DataFrame with a new 'thread_id' column.
-        """
-		logger.info("Linking emails to threads...")
-
-		df["thread_id"] = None
-		threads = {}
-		thread_counter = 0
-
-		for idx, row in tqdm(df.iterrows(), total=len(df), desc="Linking email threads"):
-			subject = row.get("subject", "")
-			if not subject or pd.isna(subject):
-				continue
-
-			# Normalize subject by removing prefixes like "Re:", "Fw:", etc.
-			base_subject = re.sub(
-				r"^(re|fw|fwd|aw|wg|antwort|sv|vs|odp|betreff|betr|betr\.|re\[\d+\]):\s*",
-				"",
-				subject.lower().strip(),
-			)
-
-			# If a thread with this base subject already exists, add the email to it
-			if base_subject in threads:
-				threads[base_subject].append(idx)
-			else:
-				# Start a new thread
-				threads[base_subject] = [idx]
-
-		# Assign a unique thread_id to each thread
-		for thread_indices in threads.values():
-			if len(thread_indices) > 1:  # Only create threads for multiple emails
-				df.loc[thread_indices, "thread_id"] = thread_counter
-				thread_counter += 1
-
-		logger.info(f"Identified {thread_counter} email threads.")
 		return df
 
 	def analyze_emails(
@@ -908,22 +793,20 @@ class Summarization:
 		try:
 			if processed_emails_df is None:
 				# Load the dataFrame from the most recent file in input_dir
-				processed_emails_df = load_processed_df(self.input_dir,
-					"processed_data_",
-					limit=limit)
+				processed_emails_df = load_processed_df(self.input_dir, "processed_data_")
 
 			if processed_emails_df is None or processed_emails_df.empty:
 				save_error_log("No data found in the input directory.")
 				logger.error("No data found in the input directory.")
 				return None
 
+			if limit is not None and limit < len(processed_emails_df):
+				# A random part, because the first emails by date are the ones with a broken clock
+				processed_emails_df = processed_emails_df.sample(limit, random_state=42)
+
 			df = sort_emails_by_date(processed_emails_df)
 
 			logger.info(f"Analyzing {len(df)} emails...")
-
-			num_threads = max(os.cpu_count() or 1, 4)
-
-			logger.info(f"Starting analysis with {num_threads} threads.")
 
 			valid_texts_indices_result = self.get_valid_texts_and_indices(df, valid_num_tokens=3)
 
@@ -932,12 +815,13 @@ class Summarization:
 				logger.error("No valid texts found for topic extraction.")
 				return pd.DataFrame()
 
-			with FutureExecutor(max_workers=num_threads) as executor:
+			# Every task gets its own copy, because they run at the same time and add columns
+			with FutureExecutor() as executor:
 				futures = {
 					"topic_extraction":
 					executor.submit(
 					self.topic_extraction,
-					df,
+					df.copy(),
 					valid_texts_indices_result,
 					n_topics=50,
 					method="nmf",
@@ -945,24 +829,22 @@ class Summarization:
 					"cluster_emails":
 					executor.submit(
 					self.cluster_emails,
-					df,
+					df.copy(),
 					valid_texts_indices_result,
 					n_clusters=None,
 					method="kmeans",
 					),
 					"extract_entities":
-					executor.submit(self.extract_entities, df),
+					executor.submit(self.extract_entities, df.copy()),
 					"analyze_sentiment":
-					executor.submit(self.analyze_sentiment, df),
-					"link_emails_to_threads":
-					executor.submit(self.link_emails_to_threads, df),
+					executor.submit(self.analyze_sentiment, df.copy()),
 				}
 
 			results = {}
 
 			for task_name, future in tqdm(futures.items(), desc="Processing All Tasks"):
 				try:
-					result = future.result(timeout=600)  # Set a timeout for each task
+					result = future.result()
 					results[task_name] = result
 				except Exception as e:
 					save_error_log(f"Error in task {task_name}: {e}")
@@ -975,30 +857,27 @@ class Summarization:
 					"df_with_topics", pd.DataFrame())
 				if df_with_topics is not None and isinstance(df_with_topics,
 					pd.DataFrame) and not df_with_topics.empty:
-					df = df_with_topics.copy()
-					df["dominant_topic"] = df["dominant_topic"].astype(int)
-					df["topic_strength"] = df["topic_strength"].astype(float)
-					df["topic_label"] = df["topic_label"].astype(str)
+					# Emails with too little text have no topic
+					for column in ("dominant_topic", "topic_strength", "topic_label"):
+						df[column] = df_with_topics[column]
+					df["dominant_topic"] = df["dominant_topic"].astype("Int64")
 
 			if "cluster_emails" in results:
 				cluster_results = results["cluster_emails"]
 				if cluster_results is not None:
-					df["cluster"] = cluster_results.get("cluster_labels", -1)
+					df["cluster"] = cluster_results["cluster_labels"]
 
 			if "extract_entities" in results:
 				entity_results = results["extract_entities"]
-				if not entity_results.empty:
+				if "entities" in entity_results:
 					df["entities"] = entity_results["entities"]
 
 			if "analyze_sentiment" in results:
 				sentiment_results = results["analyze_sentiment"]
-				if not sentiment_results.empty:
+				if "sentiment" in sentiment_results:
 					df["sentiment"] = sentiment_results["sentiment"]
 
-			if "link_emails_to_threads" in results:
-				thread_results = results["link_emails_to_threads"]
-				if not thread_results.empty:
-					df["thread_id"] = thread_results["thread_id"]
+			df["thread_id"] = number_conversations(df)
 
 			logger.info("All tasks completed successfully.")
 			return df
@@ -1027,38 +906,3 @@ class Summarization:
 		output_path = os.path.join(self.output_dir, output_filename)
 		df.to_pickle(output_path)
 		logger.info(f"DataFrame saved to {output_path}")
-
-	def save_to_database(self, df: pd.DataFrame, db: DatabaseManager):
-		"""Save a Pandas DataFrame to a database table."""
-		if df is None or df.empty:
-			logger.warning("DataFrame is empty. Skipping database save.")
-			return
-
-		if db is None:
-			logger.error("Database connection is not provided. Skipping database save.")
-			return
-
-		try:
-			table_name = "analysis_results"
-			columns = [
-				"message_id",
-				"main_id",
-				"filename",
-				"type",
-				"date",
-				"from",
-				"to",
-				"subject",
-				"body",
-				"entities",
-				"sentiment",
-				"dominant_topic",
-				"topic_strength",
-				"topic_label",
-				"cluster",
-				"thread_id",
-			]
-			db.insert_from_dataframe(df, table_name, columns=columns)
-			logger.success(f"✅ Successfully saved {len(df)} rows to database table '{table_name}'")
-		except Exception as e:
-			logger.error(f"Error saving DataFrame to database: {e}")

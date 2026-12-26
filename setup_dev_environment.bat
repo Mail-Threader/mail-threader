@@ -45,7 +45,7 @@ echo ✓ Virtual environment activated
 
 :: Install dependencies
 echo Installing development dependencies...
-pip install -e .[dev]
+pip install -r requirements.txt
 echo ✓ Dependencies installed
 
 :: Install pre-commit hooks

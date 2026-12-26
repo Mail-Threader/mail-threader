@@ -18,15 +18,16 @@ This guide will help new team members get up and running with the project quickl
 
 Before you begin, make sure you have the following installed:
 
-- Python 3.9 or higher
-- Node.js 18 or higher
+- Python 3.12
+- Node.js 20 or higher, and pnpm
+- PostgreSQL
 - Git
 
 ### Step 1: Clone the Repository
 
 ```bash
-git clone https://github.com/siddhantdalvi3/HMI-project.git
-cd HMI-project
+git clone https://github.com/Mail-Threader/mail-threader.git
+cd mail-threader
 ```
 
 ### Step 2: Create a Virtual Environment
@@ -52,29 +53,17 @@ Activate the virtual environment:
 
 ### Step 3: Install Dependencies
 
-For regular users:
-
 ```bash
 # Install Python dependencies
 pip install -r requirements.txt
 
 # Install frontend dependencies
 cd frontend
-npm install
+pnpm install
 cd ..
 ```
 
-For developers (includes development tools):
-
-```bash
-# Install Python package with development dependencies
-pip install -e ".[dev]"
-
-# Install frontend dependencies
-cd frontend
-npm install
-cd ..
-```
+Then copy `.env.example` to `.env`, and `frontend/.env.example` to `frontend/.env.local`, and set your database in both.
 
 ### Step 4: Install Pre-commit Hooks
 
@@ -95,6 +84,7 @@ The project is organized as follows:
 - `summarization_classification/`: Module for topic modeling, clustering, and analysis
 - `visualization/`: Module for creating visualizations
 - `story_development/`: Module for generating narratives from the data
+- `database/`: PostgreSQL tables and saving
 - `utils/`: Utility functions used across modules
 
 ### Frontend (`frontend/`)
@@ -102,20 +92,15 @@ The project is organized as follows:
 - `app/`: Next.js app directory
   - `page.tsx`: Main page component
   - `layout.tsx`: Root layout component
-  - `api/`: API route handlers
 - `components/`: Reusable React components
   - `ui/`: Basic UI components
-  - `features/`: Feature-specific components
-- `lib/`: Utility functions and API clients
-- `db/`: Database models and utilities
+- `lib/`: Utility functions
+- `db/`: The tables the website reads
 - `public/`: Static assets
-- `styles/`: Global styles and CSS modules
 
 ### Other Directories
 
 - `tests/`: Test files
-  - `unit/`: Unit tests for individual components
-  - `integration/`: Integration tests for module interactions
 - `data/`: Directory containing the Enron email dataset
 - `output/`: Directory where all results will be stored
 - `.github/`: GitHub Actions workflows and templates
@@ -170,19 +155,18 @@ To run the frontend development server:
 
 ```bash
 cd frontend
-npm run dev
+pnpm dev
 ```
 
 This will start the Next.js development server at http://localhost:3000.
 
 #### Frontend Development
 
-- `npm run dev`: Start development server
-- `npm run build`: Build for production
-- `npm run start`: Start production server
-- `npm run lint`: Run ESLint
-- `npm run test`: Run tests
-- `npm run type-check`: Run TypeScript type checking
+- `pnpm dev`: Start development server
+- `pnpm build`: Build for production
+- `pnpm start`: Start production server
+- `pnpm lint`: Run ESLint
+- `pnpm typecheck`: Run TypeScript type checking
 
 ## Development Workflow
 
@@ -225,9 +209,8 @@ The project is configured to automatically format code on save using yapf. The s
 
 ```bash
 cd frontend
-npm run lint
-npm run format
-npm run type-check
+pnpm lint
+pnpm typecheck
 ```
 
 ### Writing Tests
@@ -236,7 +219,7 @@ npm run type-check
 
 All new backend code should be accompanied by tests. We use pytest for testing:
 
-1. Create test files in the `tests/unit/` or `tests/integration/` directories
+1. Create test files in the `tests/` directory
 2. Name test files with the prefix `test_`
 3. Name test functions with the prefix `test_`
 
@@ -250,21 +233,6 @@ Or with coverage:
 
 ```bash
 pytest --cov=src --cov-report=html
-```
-
-#### Frontend Tests
-
-Frontend tests use Jest and React Testing Library:
-
-1. Create test files with `.test.tsx` or `.spec.tsx` extension
-2. Place test files next to the components they test
-3. Use React Testing Library for component testing
-
-Run the tests:
-
-```bash
-cd frontend
-npm test
 ```
 
 ### Documentation

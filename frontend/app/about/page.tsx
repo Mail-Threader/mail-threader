@@ -106,7 +106,6 @@ export default function AboutPage() {
 											width={600}
 											height={400}
 											className="w-full h-auto object-cover"
-											data-ai-hint="team collaboration"
 										/>
 									</div>
 									<div className="rounded-lg overflow-hidden shadow-md">
@@ -116,7 +115,6 @@ export default function AboutPage() {
 											width={600}
 											height={400}
 											className="w-full h-auto object-cover"
-											data-ai-hint="data network"
 										/>
 									</div>
 								</div>
@@ -168,8 +166,8 @@ export default function AboutPage() {
 							</section>
 							<section className="text-center pt-6">
 								<Button size="lg" asChild>
-									<Link href="/contact">
-										Contact Us To Learn More
+									<Link href="/dashboard/data-view">
+										Browse the Emails
 									</Link>
 								</Button>
 							</section>
@@ -187,12 +185,6 @@ export default function AboutPage() {
 							className="text-sm hover:text-primary hover:underline"
 						>
 							About Us
-						</Link>
-						<Link
-							href="/contact"
-							className="text-sm hover:text-primary hover:underline"
-						>
-							Contact
 						</Link>
 						<Link
 							href="/#features"

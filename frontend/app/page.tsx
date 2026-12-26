@@ -8,7 +8,6 @@ import {
 	CardTitle,
 	CardDescription,
 } from '@/components/ui/card';
-import { MailThreaderLogo } from '@/components/icons/mail-threader-logo';
 import {
 	BarChartBigIcon,
 	FileTextIcon,
@@ -24,7 +23,6 @@ const features = [
 		description:
 			'Automatically group related emails into coherent threads, making it easy to follow conversations and understand context.',
 		imageSrc: 'https://placehold.co/600x400.png',
-		imageHint: 'email threads',
 		link: '/dashboard/data-view',
 	},
 	{
@@ -33,7 +31,6 @@ const features = [
 		description:
 			'Cut through the noise. Our AI condenses lengthy email threads and documents into concise, actionable summaries, highlighting crucial information.',
 		imageSrc: 'https://placehold.co/600x400.png',
-		imageHint: 'ai document',
 		link: '/dashboard/summarization',
 	},
 	{
@@ -42,7 +39,6 @@ const features = [
 		description:
 			'Visualize communication patterns, topic clusters, and sentiment trends within your email data using interactive charts and graphs.',
 		imageSrc: 'https://placehold.co/600x400.png',
-		imageHint: 'charts graph',
 		link: '/dashboard/visualizations',
 	},
 	{
@@ -51,7 +47,6 @@ const features = [
 		description:
 			'Efficiently process and prepare large email datasets for analysis, with tools for cleaning, filtering, and structuring your data.',
 		imageSrc: 'https://placehold.co/600x400.png',
-		imageHint: 'data processing',
 		link: '/dashboard/data-view',
 	},
 ];
@@ -84,7 +79,7 @@ export default function LandingPage() {
 								asChild
 								className="w-full sm:w-auto"
 							>
-								<Link href="/signup">Get Started for Free</Link>
+								<Link href="/dashboard/data-view">Browse the Emails</Link>
 							</Button>
 							<Button
 								size="lg"
@@ -134,7 +129,6 @@ export default function LandingPage() {
 												alt={feature.title}
 												fill={true}
 												style={{ objectFit: 'cover' }}
-												data-ai-hint={feature.imageHint}
 											/>
 										</div>
 										<Button
@@ -176,7 +170,6 @@ export default function LandingPage() {
 									width={1200}
 									height={600}
 									className="rounded-lg shadow-xl mx-auto"
-									data-ai-hint="data pipeline"
 								/>
 							</div>
 						</div>
@@ -190,9 +183,8 @@ export default function LandingPage() {
 							Ready to Untangle Your Emails?
 						</h2>
 						<p className="mt-4 max-w-2xl mx-auto text-lg text-primary-foreground/80">
-							Sign up today to access the full suite of
-							Mail-Threader tools and start your journey into
-							organized email analysis.
+							Explore the Enron emails, their conversations and
+							the patterns behind them. No account needed.
 						</p>
 						<div className="mt-10 max-w-sm mx-auto sm:max-w-none sm:flex sm:justify-center space-y-4 sm:space-y-0 sm:space-x-4">
 							<Button
@@ -201,7 +193,7 @@ export default function LandingPage() {
 								asChild
 								className="w-full sm:w-auto"
 							>
-								<Link href="/signup">Sign Up for Free</Link>
+								<Link href="/dashboard/data-view">Browse the Emails</Link>
 							</Button>
 							<Button
 								size="lg"
@@ -209,7 +201,7 @@ export default function LandingPage() {
 								asChild
 								className="w-full sm:w-auto border-primary-foreground/50 text-primary-foreground hover:bg-primary-foreground/10"
 							>
-								<Link href="/login">Existing User? Login</Link>
+								<Link href="/dashboard/visualizations">See the Charts</Link>
 							</Button>
 						</div>
 					</div>
@@ -225,12 +217,6 @@ export default function LandingPage() {
 							className="text-sm hover:text-primary hover:underline"
 						>
 							About Us
-						</Link>
-						<Link
-							href="/contact"
-							className="text-sm hover:text-primary hover:underline"
-						>
-							Contact
 						</Link>
 						<Link
 							href="/#features"

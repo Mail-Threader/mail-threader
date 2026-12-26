@@ -1,9 +1,10 @@
-import json
 import os
 import re
 from collections import Counter, defaultdict
-from typing import Optional
 
+import matplotlib
+
+matplotlib.use("Agg")  # Charts are only saved to files, so no window is needed
 import matplotlib.pyplot as plt
 import networkx as nx
 import numpy as np
@@ -16,7 +17,6 @@ from minisom import MiniSom
 from sklearn.cluster import KMeans
 from sklearn.decomposition import PCA
 from sklearn.feature_extraction.text import TfidfVectorizer
-from textblob import TextBlob
 from wordcloud import STOPWORDS, WordCloud
 
 
@@ -28,129 +28,17 @@ class Visualization:
 	- Network analysis of email communications
 	"""
 
-	def __init__(
-		self,
-		input_dir="./analysis_results/",
-		#        analysis_dir="./output/analysis_results/",
-		output_dir="./visualizations/",
-	):
-		self.input_dir = input_dir
-		#        self.analysis_dir = analysis_dir
+	def __init__(self, output_dir="./visualizations/"):
 		self.output_dir = output_dir
-
 		os.makedirs(output_dir, exist_ok=True)
-
-	def load_data(self, input_dir: Optional[str] = None):
-		"""
-		Load the first JSON file found in the given directory.
-
-		Args:
-			input_dir (str): Directory to search for JSON files.
-
-		Returns:
-			pd.DataFrame: Loaded data as a DataFrame with parsed dates.
-		"""
-
-		input_dir = input_dir or self.input_dir or "./analysis_results/"
-		# List all JSON files
-		json_files = [f for f in os.listdir(input_dir) if f.endswith(".json")]
-
-		if not json_files:
-			raise FileNotFoundError(f"No JSON files found in {input_dir}")
-
-		# Pick the first JSON file found
-		filename = json_files[0]
-		path = os.path.join(input_dir, filename)
-		print(f"📂 Loading data from: {path}")
-
-		# Load JSON
-		with open(path, "r", encoding="utf-8") as f:
-			data = json.load(f)
-
-		# Convert to DataFrame
-		df = pd.DataFrame(data)
-
-		# Parse 'date' column if present
-		if "date" in df.columns:
-			df["date"] = pd.to_datetime(df["date"], errors="coerce")
-		else:
-			print("⚠️ 'date' column not found. Skipping datetime parsing.")
-
-		return df
-
-	# def load_data(self, filename="analysis_results.json"):
-	#     """
-	#     Load processed email data from JSON file.
-	#     Returns a pandas DataFrame.
-	#     """
-	#     path = os.path.join(self.analysis_dir, filename)
-	#     with open(path, "r") as f:
-	#         data = json.load(f)
-	#     df = pd.DataFrame(data)
-	#     df['date'] = pd.to_datetime(df['date'], errors='coerce')
-	#     return df
-
-	# def load_data(self, file_path: Optional[str] = None, skip=False):
-	#     """
-	#     Load processed email data from a file.
-	#
-	#     Args:
-	#         file_path (str, optional): Path to the processed data file.
-	#             If not provided, the most recent file in input_dir will be used.
-	#         skip (bool): Whether to skip loading data if a file is found in output_dir.
-	#
-	#     Returns:
-	#         pandas.DataFrame: DataFrame containing the processed email data
-	#     """
-	#
-	#     try:
-	#         if file_path is None:
-	#             # Find the most recent processed data file
-	#             search_file_pattern ="analysis_results"
-	#             pkl_files = [
-	#                 f
-	#                 for f in os.listdir(self.input_dir)
-	#                 if f.startswith(search_file_pattern) and f.endswith(".pkl")
-	#             ]
-	#             json_files = [
-	#                 f
-	#                 for f in os.listdir(self.input_dir)
-	#                 if f.startswith(search_file_pattern) and f.endswith(".json")
-	#             ]
-	#             logger.info(f"Found {len(pkl_files)} pkl or {len(json_files)} json processed data files in {self.input_dir}")
-	#             if not pkl_files and not json_files:
-	#                 logger.error(f"No processed data files found in {self.input_dir}")
-	#                 return pd.DataFrame()
-	#
-	#             if pkl_files:
-	#                 # Sort by timestamp in filename
-	#                 pkl_files.sort(reverse=True)
-	#                 file_path = os.path.join(self.input_dir, pkl_files[0])
-	#                 df = pd.DataFrame(pd.read_pickle(file_path))
-	#                 logger.info(f"Loaded data from {file_path}: {len(df)} emails")
-	#                 return df
-	#
-	#             if json_files:
-	#                 # Sort by timestamp in filename
-	#                 json_files.sort(reverse=True)
-	#                 file_path = os.path.join(self.input_dir, json_files[0])
-	#                 df = pd.DataFrame(pd.read_json(file_path))
-	#                 logger.info(f"Loaded data from {file_path}: {len(df)} emails")
-	#                 return df
-	#
-	#             if file_path is None:
-	#                 logger.error("No file path provided for loading data.")
-	#                 return pd.DataFrame()
-	#
-	#     except Exception as e:
-	#         logger.error(f"Error loading data from {file_path}: {e}")
-	#         return pd.DataFrame()
 
 	def plot_email_volume_over_time(self, df, freq="W"):
 		"""
 		Plot number of emails sent over time.
 		"""
-		time_series = df.set_index("date").resample(freq).size()
+		# Emails sent with a broken clock carry a 1980 date
+		dates = df["date"][df["date"] >= "1990-01-01"]
+		time_series = dates.to_frame().set_index("date").resample(freq).size()
 		plt.figure(figsize=(10, 5))
 		time_series.plot()
 		plt.title("Email Volume Over Time")
@@ -224,30 +112,14 @@ class Visualization:
 
 	def analyze_sentiment(self, df):
 		"""
-		Performs sentiment analysis on email text (subject + body).
-		Adds a 'sentiment' column to the DataFrame and visualizes sentiment distribution.
-		Saves the plot as a bar chart.
+		Plot how many emails the analysis found positive, neutral and negative.
+		Returns a copy of the DataFrame with the plain label as its 'sentiment' column.
 		"""
-
-		def get_sentiment(text):
-			return TextBlob(text).sentiment.polarity  # type: ignore
-
-		# Combine subject and body
-		df["text"] = df["subject"].fillna("") + " " + df["body"].fillna("")
-
-		# Calculate polarity score
-		df["polarity"] = df["text"].apply(get_sentiment)
-
-		# Classify polarity
-		def label_sentiment(p):
-			if p > 0.1:
-				return "positive"
-			elif p < -0.1:
-				return "negative"
-			else:
-				return "neutral"
-
-		df["sentiment"] = df["polarity"].apply(label_sentiment)
+		df = df.copy()
+		df["sentiment"] = [
+			result["label"].lower() if isinstance(result, dict) else None
+			for result in df["sentiment"]
+		]
 
 		# Plot sentiment distribution
 		plt.figure(figsize=(8, 6))
@@ -256,7 +128,8 @@ class Visualization:
 			x="sentiment",
 			hue="sentiment",
 			order=["positive", "neutral", "negative"],
-			palette="coolwarm",
+			hue_order=["positive", "neutral", "negative"],
+			palette=["#257de0", "#9a9a9a", "#ec4647"],
 			legend=False,
 		)
 		plt.title("Email Sentiment Distribution")
@@ -278,7 +151,7 @@ class Visualization:
 		Saves images to the visualizations folder.
 		"""
 		# Combine subject and body text
-		df["text"] = df["subject"].fillna("") + " " + df["body"].fillna("")
+		df = df.assign(text=df["subject"].fillna("") + " " + df["body"].fillna(""))
 
 		for sentiment in ["positive", "neutral", "negative"]:
 			subset = df[df["sentiment"] == sentiment]
@@ -306,8 +179,7 @@ class Visualization:
 			path = os.path.join(self.output_dir, f"wordcloud_{sentiment}.png")
 			plt.savefig(path)
 			plt.close()
-
-		print(f"Saved: {path}")
+			print(f"Saved: {path}")
 
 	def visualize_wordcloud(self, df, text_column="body", output_name="wordcloud.png"):
 		"""
@@ -334,7 +206,12 @@ class Visualization:
 		wordcloud.to_file(path)
 		print(f"saved: {path}")
 
-	def plot_topic_visualization(self, df, text_column="body", num_topics=5, num_words=20):
+	def plot_topic_visualization(self,
+		df,
+		text_column="body",
+		num_topics=5,
+		num_words=20,
+		prefix="topic"):
 		"""
 		Train LDA from DataFrame and plot a word cloud for each topic.
 		"""
@@ -371,7 +248,7 @@ class Visualization:
 			plt.tight_layout()
 
 			# Save each wordcloud as a separate file
-			path = os.path.join(self.output_dir, f"topic_{i}_wordcloud.png")
+			path = os.path.join(self.output_dir, f"{prefix}_{i}_wordcloud.png")
 			wordcloud.to_file(path)
 			print(f"Saved word cloud for topic {i} to: {path}")
 
@@ -393,7 +270,8 @@ class Visualization:
 		self.plot_topic_visualization(filtered_df,
 			text_column=text_column,
 			num_topics=num_topics,
-			num_words=num_words)
+			num_words=num_words,
+			prefix=f"{keyword}_topic")
 
 	def plot_cluster_visualization(self, df, text_column="body", num_clusters=5):
 		if text_column not in df.columns:
@@ -574,22 +452,10 @@ class Visualization:
 
 		print(f"Saved SOM with topic labels to: {path}")
 
-	def visualize_all(self):
+	def visualize_all(self, df):
 		"""
-		Run all visualizations sequentially.
+		Run all visualizations on the analysis results.
 		"""
-		df = self.load_data()
-		# self.plot_email_volume_over_time(df)
-		# self.plot_sender_network(df)
-		# self.analyze_sentiment(df)
-		# self.generate_sentiment_wordclouds(df)
-		# self.visualize_wordcloud(df)
-		# self.plot_topic_visualization(df)  # Placeholder for LDA model visualization
-		# self.plot_topic_wordcloud_for_keyword(df, keyword="accenture")
-		# self.plot_cluster_visualization(df)
-		# self.plot_entity_relationships(df, top_senders=4, top_receivers_per_sender=2)
-		# self.plot_som(df)
-
 		# 1. Plot how email traffic changes over time (e.g., daily/monthly volume)
 		self.plot_email_volume_over_time(df)
 
@@ -597,10 +463,10 @@ class Visualization:
 		self.plot_sender_network(df)
 
 		# 3. Perform sentiment analysis (positive/negative/neutral) on email content
-		self.analyze_sentiment(df)
+		with_labels = self.analyze_sentiment(df)
 
 		# 4. Generate separate word clouds for each sentiment category
-		self.generate_sentiment_wordclouds(df)
+		self.generate_sentiment_wordclouds(with_labels)
 
 		# 5. Generate a general word cloud showing the most frequent words in all emails
 		self.visualize_wordcloud(df)
@@ -609,7 +475,7 @@ class Visualization:
 		self.plot_topic_visualization(df)  # Placeholder for LDA model visualization
 
 		# 7. Show a word cloud of words related to a specific keyword in topic clusters
-		self.plot_topic_wordcloud_for_keyword(df, keyword="accenture")
+		self.plot_topic_wordcloud_for_keyword(df, keyword="california")
 
 		# 8. Visualize clustered emails (e.g., using PCA/t-SNE) to show semantic groupings
 		self.plot_cluster_visualization(df)
@@ -621,9 +487,3 @@ class Visualization:
 		self.plot_som(df)
 
 		print("All visualizations created.")
-
-
-# Entry point
-if __name__ == "__main__":
-	visualizer = Visualization()
-	visualizer.visualize_all()
