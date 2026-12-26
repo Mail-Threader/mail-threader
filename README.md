@@ -17,7 +17,7 @@ src/
     classifier.py          Heuristic content-type tagging
   summarization_classification/  Topics, clusters, names, sentiment, threads
   visualization/           Charts, saved as images
-  story_development/       Stories and summaries, written by a local Ollama model
+  story_development/       Stories and summaries, written by a local model
   database/                PostgreSQL tables and saving
   utils/
   main.py                  CLI entry point
@@ -45,7 +45,7 @@ output/                    Generated results (gitignored)
 - [uv](https://docs.astral.sh/uv/) (recommended) or pip
 - PostgreSQL (for the website)
 - Node.js 20+ and [pnpm](https://pnpm.io) (for the website)
-- [Ollama](https://ollama.com) (only for stories and summaries)
+- [llama.cpp](https://github.com/ggml-org/llama.cpp) (only for stories and summaries)
 
 ## Quick Start
 
@@ -121,7 +121,13 @@ python src/main.py --data-dir /path/to/emails
 
 Each step also saves its results in `output/`, and later steps read them from there. Running a step again replaces its rows in the database. Without a database, everything except the website still works.
 
-The `story` step needs `ollama pull llama3.2:3b`, or another model set as `OLLAMA_MODEL`. It asks the model once per story, so try it with `--limit 5` first.
+The `story` step needs a running llama.cpp server. Start it in a second terminal. The first start downloads the model, about 7 GB:
+
+```bash
+llama-server -hf google/gemma-4-12B-it-qat-q4_0-gguf --no-mmproj --reasoning off -np 1 -c 8192
+```
+
+The model needs about 8 GB of free memory. On a smaller computer, `-hf unsloth/Qwen3.5-4B-GGUF:Q4_0` needs about 3 GB and is faster, but makes a few more mistakes. If the server runs somewhere else, set `LLAMA_SERVER_URL` in `.env`. The step asks the model once per story, so try it with `--limit 5` first.
 
 ### Limitations
 

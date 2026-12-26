@@ -1,6 +1,7 @@
-import json
 import os
 import re
+from json import dumps
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -24,6 +25,18 @@ def make_emails(count=3):
 		"topic_label": "contract_signature_friday",
 		"thread_id": pd.array([0, 0] + [None] * (count - 2), dtype="Int64"),
 	})
+
+
+class ServerAnswer:
+	"""What llama.cpp's server sends back."""
+
+	def __init__(self, content, status_code=200):
+		self.text = content
+		self.status_code = status_code
+		self.ok = status_code < 400
+
+	def json(self):
+		return {"choices": [{"message": {"content": self.text}}]}
 
 
 def test_tidy_emails_makes_ids_unique_and_dates_real():
@@ -55,21 +68,46 @@ def test_conversations_are_numbered_without_duplicates_and_single_emails():
 
 
 def test_thread_stories_survive_bad_answers(monkeypatch, tmp_path):
-	answers = iter(["", '{"title": "Only a title"}', '{"title": "Contract", "story": "Signed."}'])
-	monkeypatch.setattr(story_dev.ollama, "generate", lambda **_: {"response": next(answers)})
-	emails = pd.concat([make_emails().assign(thread_id=i) for i in range(3)])
+	answers = iter([
+		ServerAnswer(""),
+		ServerAnswer('{"title": "Only a title"}'),
+		ServerAnswer("the request exceeds the available context size", 400),
+		ServerAnswer('{"title": "Contract", "story": "Signed."}'),
+	])
+	monkeypatch.setattr(story_dev.requests, "post", lambda *_, **__: next(answers))
+	emails = pd.concat([make_emails().assign(thread_id=i) for i in range(4)])
 	stories = StoryDevelopment(str(tmp_path)).generate_stories_from_threads(emails)
 	assert [story["story"] for story in stories] == ["Signed."]
 	assert stories[0]["email_count"] == 3
 
 
-def test_missing_model_stops_the_run(monkeypatch, tmp_path):
+def test_model_is_told_who_wrote_what_and_when(monkeypatch, tmp_path):
+	prompts = []
 
-	def not_found(**_):
-		raise story_dev.ollama.ResponseError("model not found", 404)
+	def answer(_, json, **__):
+		prompts.append(json["messages"][0]["content"])
+		return ServerAnswer('{"title": "Contract", "story": "Signed."}')
 
-	monkeypatch.setattr(story_dev.ollama, "generate", not_found)
-	with pytest.raises(SystemExit, match="ollama pull"):
+	monkeypatch.setattr(story_dev.requests, "post", answer)
+	emails = make_emails(2).assign(to="a@x.com; b@x.com; c@x.com; d@x.com; e@x.com",
+		date=[pd.Timestamp("2001-04-19 03:14"), pd.NaT])
+	StoryDevelopment(str(tmp_path)).generate_stories_from_threads(emails)
+	assert "EMAIL 1 of 2\nWritten by: ann@enron.com" in prompts[0]
+	assert "a@x.com; b@x.com; c@x.com and 2 others" in prompts[0]
+	assert "Sent: Wednesday, 18 April 2001, 22:14" in prompts[0]  # Houston, not UTC
+	assert "Sent: unknown" in prompts[0]
+
+
+def test_missing_server_stops_the_run(monkeypatch, tmp_path):
+
+	def refuse(*_, **__):
+		raise story_dev.requests.ConnectionError
+
+	monkeypatch.setattr(story_dev.requests, "post", refuse)
+	with pytest.raises(SystemExit, match="No llama.cpp server"):
+		StoryDevelopment(str(tmp_path)).generate_stories_from_threads(make_emails())
+	monkeypatch.setattr(story_dev.requests, "post", lambda *_, **__: ServerAnswer("Loading", 503))
+	with pytest.raises(SystemExit, match="still loading"):
 		StoryDevelopment(str(tmp_path)).generate_stories_from_threads(make_emails())
 
 
@@ -95,15 +133,53 @@ def test_topic_peak_counts_empty_months():
 
 def test_all_kinds_are_written(monkeypatch, tmp_path):
 
-	def generate(format, **_):
-		return {"response": json.dumps({key: "Text" for key in format["required"]})}
+	def answer(_, json, **__):
+		schema = json["response_format"]["json_schema"]["schema"]
+		return ServerAnswer(dumps({key: "Text" for key in schema["required"]}))
 
-	monkeypatch.setattr(story_dev.ollama, "generate", generate)
+	monkeypatch.setattr(story_dev.requests, "post", answer)
 	saved = StoryDevelopment(str(tmp_path)).develop_story(make_emails(4), limit=1)
 	assert {story["style"] for story in saved["threaded_stories"]} == {"factual", "creative"}
 	assert len(saved["non_threaded_stories"]) == 2
 	assert {row["summary_type"] for row in saved["summaries"]} == {"key_actor", "topic_evolution"}
 	assert len(list(tmp_path.iterdir())) == 5
+
+
+@pytest.fixture
+def analyzer(tmp_path):
+	"""The analysis without its language models."""
+	from summarization_classification import Summarization
+
+	return Summarization(str(tmp_path),
+		str(tmp_path / "results"),
+		str(tmp_path / "errors"),
+		skip=True)
+
+
+def test_groups_survive_a_lot_of_text(analyzer):
+	emails = make_emails(40)
+	emails["body"] = ["gas pipeline " * 20000 + "." * 50000, "contract signature " * 20000] * 20
+	texts = ["gas pipeline storage", "contract signature friday"] * 20
+	groups = analyzer.cluster_emails(emails, (texts, list(range(40))), n_clusters=2)
+	assert groups["cluster_labels"].nunique() == 2
+	assert "gas" in str(groups["cluster_analysis"])
+
+
+def test_moods_stay_with_their_emails(analyzer):
+	"""Texts are read in order of length, which must not mix up the results."""
+
+	def read(texts, **_):
+		return [{
+			"label": "NEGATIVE" if "bad" in text else "POSITIVE",
+			"score": 0.9
+		} for text in texts]
+
+	read.device = SimpleNamespace(type="cpu")
+	analyzer.sentiment_analyzer = read
+	emails = make_emails(200)
+	emails["body"] = [("bad " if i % 3 == 0 else "good ") * (200 - i) for i in range(200)]
+	moods = analyzer.analyze_sentiment(emails)["sentiment"]
+	assert [mood["label"] == "NEGATIVE" for mood in moods] == [i % 3 == 0 for i in range(200)]
 
 
 @pytest.fixture

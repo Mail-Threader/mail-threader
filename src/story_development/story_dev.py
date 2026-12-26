@@ -7,20 +7,20 @@ from typing import Optional
 
 import networkx as nx
 import numpy as np
-import ollama
 import pandas as pd
+import requests
 from loguru import logger
 from tqdm import tqdm
 
 from utils import custom_stop_words
 
-DEFAULT_MODEL = "llama3.2:3b"
+DEFAULT_SERVER = "http://127.0.0.1:8080"
 EMAIL_ADDRESS = r"[\w\.-]+@[\w\.-]+"
 
-# What fits in the model's context: long emails and long threads are cut.
-CONTEXT_TOKENS = 8192
+# What fits in the 8,192 tokens the server has per request: long emails and threads are cut.
 MAX_EMAIL_LENGTH = 3000
 MAX_EMAILS_PER_STORY = 8
+MAX_ANSWER_TOKENS = 1024
 
 STYLES = {
 	"factual": {
@@ -40,46 +40,83 @@ STYLES = {
 }
 
 
+def first_recipients(recipients, count=3) -> str:
+	"""The first few recipients, so that a long list doesn't end up in the story."""
+	if not isinstance(recipients, str):
+		return "unknown"
+	names = [name.strip() for name in recipients.split(";") if name.strip()]
+	others = len(names) - count
+	return "; ".join(names[:count]) + (f" and {others} others" if others > 0 else "")
+
+
+def houston_time(date) -> str:
+	"""A date as people at Enron saw it. Evening emails already have the next day's date in UTC."""
+	if pd.isna(date):
+		return "unknown"
+	return f"{date.tz_localize('UTC').tz_convert('America/Chicago'):%A, %d %B %Y, %H:%M}"
+
+
 class StoryDevelopment:
 	"""
 	Author - Siddhant Dalvi
 	Writes stories about conversations and single emails, and summaries of the most active people,
-	the busiest days and the largest topics, with a local Ollama model.
+	the busiest days and the largest topics, with a local model served by llama.cpp.
 	"""
 
-	def __init__(self, output_dir="./stories/", model: Optional[str] = None):
+	def __init__(self, output_dir="./stories/", server: Optional[str] = None):
 		self.output_dir = output_dir
-		self.model = model or os.getenv("OLLAMA_MODEL", DEFAULT_MODEL)
+		self.server = (server or os.getenv("LLAMA_SERVER_URL") or DEFAULT_SERVER).rstrip("/")
 		os.makedirs(output_dir, exist_ok=True)
 
 	def _ask(self, prompt: str, keys: list[str], temperature: float) -> Optional[dict]:
 		"""Ask the model for a JSON object with these text keys. None if the answer is unusable."""
+		schema = {
+			"type": "object",
+			"properties": {
+			key: {
+			"type": "string"
+			}
+			for key in keys
+			},
+			"required": keys,
+			"additionalProperties": False,
+		}
 		try:
-			response = ollama.generate(
-				model=self.model,
-				prompt=prompt,
-				format={
-				"type": "object",
-				"properties": {
-				key: {
-				"type": "string"
-				}
-				for key in keys
-				},
-				"required": keys,
-				},
-				options={
+			response = requests.post(
+				f"{self.server}/v1/chat/completions",
+				json={
+				"messages": [{
+				"role": "user",
+				"content": prompt
+				}],
 				"temperature": temperature,
-				"num_ctx": CONTEXT_TOKENS
+				"max_tokens": MAX_ANSWER_TOKENS,
+				"response_format": {
+				"type": "json_schema",
+				"json_schema": {
+				"name": "answer",
+				"schema": schema
+				}
 				},
+				# Models that think first would use up the tokens before they answer
+				"chat_template_kwargs": {
+				"enable_thinking": False
+				},
+				},
+				timeout=600,
 			)
-			answer = json.loads(response["response"])
-		except ollama.ResponseError as error:
-			if error.status_code == 404:
-				raise SystemExit(f"Ollama doesn't have {self.model}. Run: ollama pull {self.model}")
-			logger.warning(f"Skipping an email the model couldn't handle: {error}")
+		except requests.ConnectionError:
+			raise SystemExit(
+				f"No llama.cpp server at {self.server}. The README shows how to start it.")
+		if response.status_code == 503:
+			raise SystemExit(
+				"The llama.cpp server is still loading its model. Try again in a minute.")
+		if not response.ok:
+			logger.warning(f"Skipping an email the model couldn't handle: {response.text[:200]}")
 			return None
-		except json.JSONDecodeError as error:
+		try:
+			answer = json.loads(response.json()["choices"][0]["message"]["content"])
+		except (KeyError, TypeError, ValueError) as error:
 			logger.warning(f"Skipping an unusable answer: {error}")
 			return None
 		if not isinstance(answer, dict) or not all(
@@ -89,13 +126,19 @@ class StoryDevelopment:
 		return {key: answer[key].strip() for key in keys}
 
 	def _write_story(self, emails: pd.DataFrame, style: str) -> Optional[dict]:
+		emails_read = emails.head(MAX_EMAILS_PER_STORY)
 		texts = [
-			f"From: {email['from']}\nTo: {email['to']}\nSubject: {email['subject']}\n"
-			f"Date: {email['date']}\n\n{str(email['body'])[:MAX_EMAIL_LENGTH]}"
-			for _, email in emails.head(MAX_EMAILS_PER_STORY).iterrows()
+			f"EMAIL {number} of {len(emails_read)}\nWritten by: {email['from']}\n"
+			f"Sent to: {first_recipients(email['to'])}\nSent: {houston_time(email['date'])}\n"
+			f"Subject: {email['subject']}\n\n{str(email['body'])[:MAX_EMAIL_LENGTH]}"
+			for number, (_, email) in enumerate(emails_read.iterrows(), 1)
 		]
-		prompt = (f"{STYLES[style]['instructions']} Answer with a JSON object that has a short "
-			"'title' and the 'story'.\n\n" + "\n\n---\n\n".join(texts))
+		# The instructions come last, because small models forget them over long emails.
+		prompt = ("\n\n---\n\n".join(texts) + f"\n\n---\n\n{STYLES[style]['instructions']} "
+			"Name the person in 'Written by' as the one who wrote an email, and nobody else. People "
+			"who only receive an email or are mentioned in it didn't write it. If a full name isn't "
+			"given, use the name as it's written. Answer with a JSON object that has a short 'title' "
+			"and the 'story'.")
 		answer = self._ask(prompt, ["title", "story"], STYLES[style]["temperature"])
 		if answer is None:
 			return None
@@ -265,7 +308,7 @@ class StoryDevelopment:
 		df = analysis_results[analysis_results["duplicate_of"].isna()
 			& analysis_results["body"].notna()]
 		df = df.sort_values("date")
-		logger.info(f"Writing with {self.model}, from {len(df)} emails")
+		logger.info(f"Writing from {len(df)} emails, with the model at {self.server}")
 
 		jobs = [("summaries", self.generate_summaries, {})]
 		for style in STYLES:

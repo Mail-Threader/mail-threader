@@ -112,6 +112,8 @@ class Summarization:
 				device=("cuda" if torch.cuda.is_available() else
 				"mps" if torch.backends.mps.is_available() else "cpu"),
 			)
+			if self.sentiment_analyzer.device.type != "cpu":
+				self.sentiment_analyzer.model.half()  # Half the memory, and the same labels
 			logger.success("Sentiment analysis pipeline initialized successfully.")
 		except Exception as e:
 			save_error_log(f"Error initializing sentiment analysis pipeline: {e}")
@@ -624,13 +626,13 @@ class Summarization:
 
 			# Analyze clusters
 			cluster_analysis = {}
+			words = pd.Series(all_texts, index=valid_indices)
 			for cluster_id in tqdm(sorted(df["cluster"].unique()), desc="Analyzing clusters"):
 				cluster_emails = df[df["cluster"] == cluster_id]
 
 				if len(cluster_emails) > 0:
-					all_text = " ".join(cluster_emails["body"].fillna(""))
-					tokens = self.tokenize_text(all_text)
-					most_common = Counter(tokens).most_common(10)
+					cluster_words = words[words.index.isin(cluster_emails.index)]
+					most_common = Counter(" ".join(cluster_words).split()).most_common(10)
 
 					# Filter out empty subjects and ensure we have valid subjects
 					all_subjects = cluster_emails["subject"].fillna("").astype(str)
@@ -740,13 +742,26 @@ class Summarization:
 			idx: split_text(email_text(row), 1500)[:4]
 			for idx, row in df.iterrows() if len(email_text(row)) >= 5
 		}
-		scores = iter(
-			self.sentiment_analyzer([part for texts in parts.values() for part in texts],
-			batch_size=16,
-			truncation=True))
+		texts = [part for email_parts in parts.values() for part in email_parts]
+		# A Mac's graphics chip keeps memory for every length it sees, over 20 GB for all emails.
+		# So lengths are rounded up to 64 tokens, similar ones go together, and memory is freed.
+		order = sorted(range(len(texts)), key=lambda i: len(texts[i]))
+		scores = [{}] * len(texts)
+		for start in tqdm(range(0, len(order), 80), desc="Analyzing sentiment"):
+			block = order[start:start + 80]
+			results = self.sentiment_analyzer([texts[i] for i in block],
+				batch_size=16,
+				truncation=True,
+				padding=True,
+				pad_to_multiple_of=64)
+			for i, result in zip(block, results):
+				scores[i] = result
+			if torch.backends.mps.is_available():
+				torch.mps.empty_cache()
+		scores = iter(scores)
 		sentiments = {}
-		for idx, texts in parts.items():
-			results = [next(scores) for _ in texts]
+		for idx, email_parts in parts.items():
+			results = [next(scores) for _ in email_parts]
 			# The model only knows positive and negative, so parts that disagree mean neutral.
 			balance = float(
 				np.mean([

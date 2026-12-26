@@ -22,7 +22,7 @@ seaborn>=0.13
 wordcloud>=1.9
 
 # Stories
-ollama>=0.5.1
+requests>=2.31
 
 # Database
 psycopg2-binary>=2.9
