@@ -126,7 +126,6 @@ The `story` step needs `ollama pull llama3.2:3b`, or another model set as `OLLAM
 ### Limitations
 
 - The sentiment model only knows positive and negative. Emails whose parts disagree are called neutral, and only about the first 6,000 characters are read.
-- The analysis groups emails into threads by subject, so different conversations with the same subject end up together.
 - A few emails carry a date from 1980, because the sender's clock was wrong. The website shows those dates as unknown.
 - Stories and summaries are written by a small language model and can contain mistakes. The creative stories are made up on purpose, so the website doesn't show them.
 

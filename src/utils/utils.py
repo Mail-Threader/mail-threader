@@ -258,13 +258,28 @@ def tidy_emails(df: pd.DataFrame) -> pd.DataFrame:
 	"""
 	Give every email a real date and its own ID, so they can be stored and linked.
 
-	Several messages quoted inside one email can share an ID. The second one gets "#2" added,
-	the third "#3" and so on. Running this again changes nothing.
+	Dates are kept in UTC without a time zone, because the database would otherwise convert them
+	to its own. Several messages quoted inside one email can share an ID. The second one gets "#2"
+	added, the third "#3" and so on. Running this again changes nothing.
 	"""
 	df = df.copy()
 	if not pd.api.types.is_datetime64_any_dtype(df["date"]):
 		df["date"] = pd.to_datetime(df["date"], format="%d/%m/%Y %H:%M:%S", errors="coerce")
+	if df["date"].dt.tz is not None:
+		df["date"] = df["date"].dt.tz_convert("UTC").dt.tz_localize(None)
 	repeat = df.groupby("message_id").cumcount()
 	df["message_id"] = df["message_id"].where(repeat == 0,
 		df["message_id"] + "#" + (repeat + 1).astype(str))
 	return df
+
+
+def number_conversations(df: pd.DataFrame) -> pd.Series:
+	"""
+	Number the conversations found by the data preparation, starting with the first in the table.
+
+	Near-duplicates don't count, and an email on its own gets no number.
+	"""
+	conversation = df["thread_id"].where(df["duplicate_of"].isna())
+	size = conversation.map(conversation.value_counts())
+	numbers, _ = pd.factorize(conversation.where(size > 1))
+	return pd.Series(numbers, index=df.index, dtype="Int64").replace(-1, pd.NA)

@@ -1,5 +1,4 @@
 import os
-import re
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor as FutureExecutor
 from datetime import datetime
@@ -21,7 +20,8 @@ from sklearn.metrics.pairwise import cosine_similarity
 from sklearn.preprocessing import StandardScaler
 from tqdm import tqdm
 from transformers.pipelines import pipeline
-from utils import custom_stop_words, load_processed_df, save_error_log, sort_emails_by_date
+from utils import (custom_stop_words, load_processed_df, number_conversations, save_error_log,
+	sort_emails_by_date)
 
 
 def split_text(text: str, size: int) -> list[str]:
@@ -759,51 +759,6 @@ class Summarization:
 
 		return df
 
-	# link relative emails to their threads
-	def link_emails_to_threads(self, df: pd.DataFrame):
-		"""
-        Link emails to their threads based on subject lines.
-
-        Args:
-            df (pd.DataFrame): DataFrame containing email data.
-
-        Returns:
-            pd.DataFrame: DataFrame with a new 'thread_id' column.
-        """
-		logger.info("Linking emails to threads...")
-
-		df["thread_id"] = None
-		threads = {}
-		thread_counter = 0
-
-		for idx, row in tqdm(df.iterrows(), total=len(df), desc="Linking email threads"):
-			subject = row.get("subject", "")
-			if not subject or pd.isna(subject) or pd.notna(row.get("duplicate_of")):
-				continue
-
-			# Normalize subject by removing prefixes like "Re:", "Fw:", etc.
-			base_subject = re.sub(
-				r"^((re|fw|fwd|aw|wg|antwort|sv|vs|odp|betreff|betr|betr\.|re\[\d+\]):\s*)+",
-				"",
-				subject.lower().strip(),
-			)
-
-			# If a thread with this base subject already exists, add the email to it
-			if base_subject in threads:
-				threads[base_subject].append(idx)
-			else:
-				# Start a new thread
-				threads[base_subject] = [idx]
-
-		# Assign a unique thread_id to each thread
-		for thread_indices in threads.values():
-			if len(thread_indices) > 1:  # Only create threads for multiple emails
-				df.loc[thread_indices, "thread_id"] = thread_counter
-				thread_counter += 1
-
-		logger.info(f"Identified {thread_counter} email threads.")
-		return df
-
 	def analyze_emails(
 		self,
 		processed_emails_df: Optional[pd.DataFrame],
@@ -868,8 +823,6 @@ class Summarization:
 					executor.submit(self.extract_entities, df.copy()),
 					"analyze_sentiment":
 					executor.submit(self.analyze_sentiment, df.copy()),
-					"link_emails_to_threads":
-					executor.submit(self.link_emails_to_threads, df.copy()),
 				}
 
 			results = {}
@@ -909,10 +862,7 @@ class Summarization:
 				if "sentiment" in sentiment_results:
 					df["sentiment"] = sentiment_results["sentiment"]
 
-			if "link_emails_to_threads" in results:
-				thread_results = results["link_emails_to_threads"]
-				if not thread_results.empty:
-					df["thread_id"] = thread_results["thread_id"].astype("Int64")
+			df["thread_id"] = number_conversations(df)
 
 			logger.info("All tasks completed successfully.")
 			return df

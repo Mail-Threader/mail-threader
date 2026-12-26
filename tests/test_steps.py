@@ -9,7 +9,7 @@ from sqlalchemy import inspect, text
 
 from database import DatabaseManager
 from story_development import StoryDevelopment, story_dev
-from utils import tidy_emails
+from utils import number_conversations, tidy_emails
 
 
 def make_emails(count=3):
@@ -36,6 +36,22 @@ def test_tidy_emails_makes_ids_unique_and_dates_real():
 	assert tidy["date"][0] == pd.Timestamp("2001-05-13 09:30")
 	assert tidy["date"].isna().tolist() == [False, True, False, True]
 	pd.testing.assert_frame_equal(tidy_emails(tidy), tidy)
+
+
+def test_tidy_emails_keeps_utc_without_a_zone():
+	houston = pd.Series(pd.to_datetime(["2001-05-13 09:30"])).dt.tz_localize("America/Chicago")
+	tidy = tidy_emails(pd.DataFrame({"message_id": ["a"], "date": houston}))
+	assert tidy["date"].tolist() == [pd.Timestamp("2001-05-13 14:30")]
+
+
+def test_conversations_are_numbered_without_duplicates_and_single_emails():
+	emails = pd.DataFrame({
+		"thread_id": ["x", "y", "y", "z", "z", None, "x"],
+		"duplicate_of": [None, None, None, None, "<other@test>", None, None],
+	})
+	assert number_conversations(emails).tolist() == [0, 1, 1, pd.NA, pd.NA, pd.NA, 0]
+	numbered = emails.assign(thread_id=pd.array([7, 3, 3, 5, 5, None, 7], dtype="Int64"))
+	assert number_conversations(numbered).tolist() == [0, 1, 1, pd.NA, pd.NA, pd.NA, 0]
 
 
 def test_thread_stories_survive_bad_answers(monkeypatch, tmp_path):
@@ -107,6 +123,13 @@ def db():
 	manager.engine.dispose()
 	with admin.begin() as connection:
 		connection.execute(text("DROP SCHEMA pipeline_test CASCADE"))
+
+
+def test_saved_dates_do_not_shift(db):
+	houston = make_emails(2).assign(date=pd.Timestamp("2001-05-13 09:30", tz="America/Chicago"))
+	db.replace_table("processed_emails", tidy_emails(houston))
+	saved = pd.read_sql("SELECT date FROM processed_emails", db.engine)["date"]
+	assert saved.tolist() == [pd.Timestamp("2001-05-13 14:30")] * 2
 
 
 def test_saving_replaces_rows_and_can_run_again(db):
