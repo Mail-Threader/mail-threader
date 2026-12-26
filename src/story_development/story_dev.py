@@ -14,13 +14,21 @@ from tqdm import tqdm
 
 from utils import custom_stop_words
 
+from .people import EMAIL_ADDRESS, full_name, known_names, person
+
 DEFAULT_SERVER = "http://127.0.0.1:8080"
-EMAIL_ADDRESS = r"[\w\.-]+@[\w\.-]+"
 
 # What fits in the 8,192 tokens the server has per request: long emails and threads are cut.
 MAX_EMAIL_LENGTH = 3000
 MAX_EMAILS_PER_STORY = 8
 MAX_ANSWER_TOKENS = 1024
+
+# Emails that are worth a story of their own: long enough to say something, short enough to be
+# read completely, and written by a person to a person.
+MIN_STORY_LENGTH = 800
+PERSONAL_WORDS = r"(?i)\b(?:i|we|you|my|our|your)\b"
+MIN_PERSONAL_SHARE = 0.05
+EARLIEST_REAL_DATE = "1985-01-01"  # Some computers' clocks were wrong and say 1980
 
 STYLES = {
 	"factual": {
@@ -40,13 +48,13 @@ STYLES = {
 }
 
 
-def first_recipients(recipients, count=3) -> str:
+def first_recipients(recipients, names: dict[str, str], count=3) -> str:
 	"""The first few recipients, so that a long list doesn't end up in the story."""
 	if not isinstance(recipients, str):
 		return "unknown"
-	names = [name.strip() for name in recipients.split(";") if name.strip()]
-	others = len(names) - count
-	return "; ".join(names[:count]) + (f" and {others} others" if others > 0 else "")
+	people = [person(entry, names) for entry in recipients.split(";") if entry.strip()]
+	others = len(people) - count
+	return "; ".join(people[:count]) + (f" and {others} others" if others > 0 else "")
 
 
 def houston_time(date) -> str:
@@ -54,6 +62,24 @@ def houston_time(date) -> str:
 	if pd.isna(date):
 		return "unknown"
 	return f"{date.tz_localize('UTC').tz_convert('America/Chicago'):%A, %d %B %Y, %H:%M}"
+
+
+def interesting_first(singles: pd.DataFrame) -> pd.DataFrame:
+	"""
+	Put the emails that are worth a story first, the most typical one of each topic before the
+	second of any. Larger topics come first. The other emails follow by date.
+	"""
+	body = singles["body"]
+	personal = body.str.count(PERSONAL_WORDS) / body.str.split().str.len().clip(lower=1)
+	worth_it = (body.str.len().between(MIN_STORY_LENGTH, MAX_EMAIL_LENGTH)
+		& (personal >= MIN_PERSONAL_SHARE) & (singles["date"] >= EARLIEST_REAL_DATE)
+		& (singles["content_type"] == "conversation") & singles["topic_label"].notna())
+	topics = singles["topic_label"].map(singles["topic_label"].value_counts())
+	good = singles[worth_it].assign(topic_size=topics[worth_it])
+	good = good.sort_values(["topic_strength", "date"], ascending=[False, True])
+	good = good.assign(place=good.groupby("topic_label").cumcount())
+	good = good.sort_values(["place", "topic_size", "topic_label"], ascending=[True, False, True])
+	return pd.concat([good.drop(columns=["topic_size", "place"]), singles[~worth_it]])
 
 
 class StoryDevelopment:
@@ -125,11 +151,13 @@ class StoryDevelopment:
 			return None
 		return {key: answer[key].strip() for key in keys}
 
-	def _write_story(self, emails: pd.DataFrame, style: str) -> Optional[dict]:
+	def _write_story(self, emails: pd.DataFrame, names: dict[str, str],
+		style: str) -> Optional[dict]:
 		emails_read = emails.head(MAX_EMAILS_PER_STORY)
 		texts = [
-			f"EMAIL {number} of {len(emails_read)}\nWritten by: {email['from']}\n"
-			f"Sent to: {first_recipients(email['to'])}\nSent: {houston_time(email['date'])}\n"
+			f"EMAIL {number} of {len(emails_read)}\n"
+			f"Written by: {full_name(email.get('X-From')) or person(email['from'], names)}\n"
+			f"Sent to: {first_recipients(email['to'], names)}\nSent: {houston_time(email['date'])}\n"
 			f"Subject: {email['subject']}\n\n{str(email['body'])[:MAX_EMAIL_LENGTH]}"
 			for number, (_, email) in enumerate(emails_read.iterrows(), 1)
 		]
@@ -153,21 +181,23 @@ class StoryDevelopment:
 		"""Write one story per conversation, longest conversations first."""
 		threads = df.dropna(subset=["thread_id"])
 		thread_ids = threads["thread_id"].value_counts(sort=True).head(limit or len(threads)).index
+		names = known_names(df)
 		stories = []
 		for thread_id in tqdm(thread_ids, desc=f"Writing {style} conversation stories"):
-			story = self._write_story(threads[threads["thread_id"] == thread_id], style)
+			story = self._write_story(threads[threads["thread_id"] == thread_id], names, style)
 			if story:
 				stories.append({"thread_id": int(thread_id), **story})
 		return stories
 
 	def generate_non_threaded_stories(self, df: pd.DataFrame, limit=None, style="factual"):
-		"""Write one story per email that isn't part of a conversation."""
-		singles = df[df["thread_id"].isna()]
+		"""Write one story per email that isn't part of a conversation, interesting ones first."""
+		names = known_names(df)
+		singles = interesting_first(df[df["thread_id"].isna()])
 		singles = singles.head(limit or len(singles))
 		stories = []
 		for position in tqdm(range(len(singles)), desc=f"Writing {style} single-email stories"):
 			email = singles.iloc[[position]]
-			story = self._write_story(email, style)
+			story = self._write_story(email, names, style)
 			if story:
 				stories.append({"message_id": email["message_id"].iloc[0], **story})
 		return stories
@@ -250,11 +280,13 @@ class StoryDevelopment:
 
 	def generate_summaries(self, df: pd.DataFrame) -> list[dict]:
 		"""Summarize the most active people, the busiest days and the largest topics."""
+		names = known_names(df)
 		subjects = []
 		for actor, metrics in self.identify_key_actors(df).items():
 			emails = df[df["from"].fillna("").str.contains(actor, regex=False)]
-			facts = {"person": actor, **metrics}
-			subjects.append(("key_actor", actor, f"The Story of {actor}", facts, emails))
+			name = person(actor, names)
+			facts = {"person": name, **metrics}
+			subjects.append(("key_actor", actor, f"The Story of {name}", facts, emails))
 		for event in self.detect_significant_events(df):
 			emails = df[df["date"].dt.strftime("%Y-%m-%d") == event["date"]]
 			subjects.append(

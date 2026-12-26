@@ -67,7 +67,13 @@ export default async function StoriesPage() {
 
 	return (
 		<main className="space-y-8 px-4 py-4 sm:px-8">
-			<h1 className="text-3xl">Stories</h1>
+			<header className="space-y-2">
+				<h1 className="text-3xl">Stories</h1>
+				<p className="text-muted-foreground">
+					A language model wrote these texts, so they can contain mistakes. The original
+					emails are below each one.
+				</p>
+			</header>
 			<StorySection title="Conversations" stories={threads} />
 			<StorySection title="Single Emails" stories={singles} />
 			<StorySection title="Summaries" stories={summaries} />

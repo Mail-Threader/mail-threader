@@ -58,7 +58,8 @@ export default function SummarizationClient({
 				<CardHeader>
 					<CardTitle>Summaries</CardTitle>
 					<CardDescription>
-						The most active people, the busiest days and the largest topics.
+						The most active people, the busiest days and the largest topics. A language model
+						wrote these texts, so they can contain mistakes.
 					</CardDescription>
 				</CardHeader>
 				<CardContent>

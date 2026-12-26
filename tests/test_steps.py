@@ -10,6 +10,7 @@ from sqlalchemy import inspect, text
 
 from database import DatabaseManager
 from story_development import StoryDevelopment, story_dev
+from story_development.people import full_name, known_names, person
 from utils import number_conversations, tidy_emails
 
 
@@ -22,7 +23,9 @@ def make_emails(count=3):
 		"to": "bob@enron.com",
 		"subject": "Contract",
 		"body": "The contract needs a signature before Friday.",
+		"content_type": "conversation",
 		"topic_label": "contract_signature_friday",
+		"topic_strength": 0.5,
 		"thread_id": pd.array([0, 0] + [None] * (count - 2), dtype="Int64"),
 	})
 
@@ -90,12 +93,72 @@ def test_model_is_told_who_wrote_what_and_when(monkeypatch, tmp_path):
 
 	monkeypatch.setattr(story_dev.requests, "post", answer)
 	emails = make_emails(2).assign(to="a@x.com; b@x.com; c@x.com; d@x.com; e@x.com",
+		**{"X-From": ["Smith, Ann", None]},
 		date=[pd.Timestamp("2001-04-19 03:14"), pd.NaT])
 	StoryDevelopment(str(tmp_path)).generate_stories_from_threads(emails)
-	assert "EMAIL 1 of 2\nWritten by: ann@enron.com" in prompts[0]
+	assert "EMAIL 1 of 2\nWritten by: Ann Smith" in prompts[0]
+	assert "EMAIL 2 of 2\nWritten by: Ann Smith" in prompts[0]
 	assert "a@x.com; b@x.com; c@x.com and 2 others" in prompts[0]
 	assert "Sent: Wednesday, 18 April 2001, 22:14" in prompts[0]  # Houston, not UTC
 	assert "Sent: unknown" in prompts[0]
+
+
+@pytest.mark.parametrize("header, name", [
+	("Shively, Hunter S.", "Hunter S. Shively"),
+	("Russell Diamond/ENRON@enronXgate", "Russell Diamond"),
+	('"Immer, Ingrid" <Ingrid.Immer@Williams.com>@ENRON', "Ingrid Immer"),
+	("Blackwell, Juanita On Behalf Of Leslie, John", "Juanita Blackwell"),
+	("Reid, Mary - TP5MAD", "Mary Reid"),
+	("Brad Fagan (E-mail)", "Brad Fagan"),
+	("'O'Neill, Edward'", "Edward O'Neill"),
+	("jmpa@dynegy.com", None),
+	("MBD", None),
+	(None, None),
+])
+def test_names_are_read_but_never_guessed(header, name):
+	assert full_name(header) == name
+
+
+def test_addresses_get_the_name_they_are_used_with():
+	emails = pd.DataFrame(
+		[
+		("s..shively@enron.com", "Shively, Hunter S.", "kay.mann@enron.com", "Kay Mann"),
+		("S..Shively@enron.com", "Hunter Shively", "jmpa@dynegy.com", "Someone Else"),
+		("no.address@enron.com", "John Ale", "a@x.com; b@x.com", "Only One"),
+		("no.address@enron.com", "Don Miller", None, None),
+		("Hunter.Shively@ENRON.com", "Hunter.Shively@ENRON.com", "pat.unknown@x.com", None),
+		],
+		columns=["from", "X-From", "to", "X-To"],
+	)
+	names = known_names(emails)
+	assert names == {
+		"s..shively@enron.com": "Hunter S. Shively",
+		"hunter.shively@enron.com": "Hunter S. Shively",
+		"kay.mann@enron.com": "Kay Mann",
+	}
+	assert person("S..Shively@enron.com", names) == "Hunter S. Shively"
+	assert person("jmpa@dynegy.com", names) == "jmpa@dynegy.com"
+	assert person(None, names) == "unknown"
+
+
+def test_interesting_emails_get_their_stories_first():
+	good = "I think we should talk about your contract before Friday. " * 20
+	emails = pd.DataFrame(
+		[
+		("wrong clock", "1980-01-01", good, "conversation", "gas", 0.9),
+		("short", "2001-01-01", "Thanks, I got it.", "conversation", "gas", 0.9),
+		("newsletter", "2001-01-02", good, "newsletter", "gas", 0.9),
+		("no person", "2001-01-03", "Prices rose again today. " * 50, "conversation", "gas", 0.9),
+		("too long", "2001-01-04", good * 5, "conversation", "gas", 0.9),
+		("less typical", "2001-01-05", good, "conversation", "gas", 0.5),
+		("most typical", "2001-01-06", good, "conversation", "gas", 0.8),
+		("smaller topic", "2001-01-07", good, "conversation", "power", 0.9),
+		],
+		columns=["message_id", "date", "body", "content_type", "topic_label", "topic_strength"],
+	).astype({"date": "datetime64[ns]"})
+	order = story_dev.interesting_first(emails)["message_id"].tolist()
+	assert order[:3] == ["most typical", "smaller topic", "less typical"]
+	assert order[3:] == ["wrong clock", "short", "newsletter", "no person", "too long"]
 
 
 def test_missing_server_stops_the_run(monkeypatch, tmp_path):

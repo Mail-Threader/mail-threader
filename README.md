@@ -127,13 +127,13 @@ The `story` step needs a running llama.cpp server. Start it in a second terminal
 llama-server -hf google/gemma-4-12B-it-qat-q4_0-gguf --no-mmproj --reasoning off -np 1 -c 8192
 ```
 
-The model needs about 8 GB of free memory. On a smaller computer, `-hf unsloth/Qwen3.5-4B-GGUF:Q4_0` needs about 3 GB and is faster, but makes a few more mistakes. If the server runs somewhere else, set `LLAMA_SERVER_URL` in `.env`. The step asks the model once per story, so try it with `--limit 5` first.
+The model needs about 8 GB of free memory. On a smaller computer, `-hf unsloth/Qwen3.5-4B-GGUF:Q4_0` needs about 3 GB and is faster, but makes a few more mistakes. If the server runs somewhere else, set `LLAMA_SERVER_URL` in `.env`. The step asks the model once per story, so try it with `--limit 5` first. The longest conversations come first, and for single emails a typical, personally written one from each of the largest topics.
 
 ### Limitations
 
 - The sentiment model only knows positive and negative. Emails whose parts disagree are called neutral, and only about the first 6,000 characters are read.
 - A few emails carry a date from 1980, because the sender's clock was wrong. The website shows those dates as unknown.
-- Stories and summaries are written by a small language model and can contain mistakes. The creative stories are made up on purpose, so the website doesn't show them.
+- Stories and summaries are written by a small language model and can contain mistakes, which the website points out. People appear with their names where the emails give one, and otherwise with their addresses. The creative stories are made up on purpose, so the website doesn't show them.
 
 ## Frontend
 
